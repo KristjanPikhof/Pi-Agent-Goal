@@ -22,7 +22,9 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import goalExtension, {
 	loadGoalState,
+	renderContinuationPrompt,
 	renderGoalAgentDraftingPrompt,
+	renderGoalStartPrompt,
 	toGoalStateEntry,
 } from "../../src/index.js";
 
@@ -129,6 +131,36 @@ const draft = reply(
 );
 
 describe("Pi SDK goal lifecycle", () => {
+	it("shows just the request in the transcript while the agent receives the protected draft", async () => {
+		const { session, provider, sessionManager, ui } = await openSession();
+		const goal = loadGoalState({ sessionManager })!;
+		const request = `Don't change "A & B". Report \`<items>\` and the literal &amp;.\n\n\`\`\`ts\nif (a < b) return;\n\`\`\``;
+		const prompt = renderGoalAgentDraftingPrompt(request, { currentGoal: goal });
+		let received = "";
+		ui.select.mockResolvedValueOnce("Cancel");
+		provider.setResponses([
+			(ctx) => {
+				received = JSON.stringify(ctx.messages.at(-1));
+				return draft;
+			},
+		]);
+		await session.prompt(`/goal ${request} --replace`);
+		await vi.waitFor(() => expect(received).not.toBe(""));
+		await session.waitForIdle();
+		expect(received).toContain(JSON.stringify(prompt));
+		expect(ui.notify).not.toHaveBeenCalledWith("Goal draft queued for review.", "info");
+		const [transform] = session.extensionRunner.getMarkdownTransformers();
+		const render = (text: string, messageType: "user" | "assistant" = "user") =>
+			transform(text, { messageType, isStreaming: false, availableWidth: 80 });
+		expect(render(prompt)).toBe(`**/goal**\n\n${request}`);
+		expect(render(prompt, "assistant")).toBe(prompt);
+		expect(render(`Here's a prompt:\n${prompt}`)).toBe(`Here's a prompt:\n${prompt}`);
+		expect(render(`${prompt}\nKeep this`)).toBe(`${prompt}\nKeep this`);
+		expect(render(renderGoalStartPrompt(goal))).toBe("**Starting goal**");
+		expect(render(renderContinuationPrompt(goal))).toBe("**Continuing goal automatically**");
+		expect(render("Start working toward active goal today.")).toBe("Start working toward active goal today.");
+	});
+
 	it("keeps review and terminal decisions directly available in Codemode only", async () => {
 		const { session, provider } = await openSession({ codemode: true });
 		const read = session.getToolDefinition("get_goal");
@@ -379,7 +411,7 @@ describe("Pi SDK goal lifecycle", () => {
 	});
 
 	it.each([false, true])("starts the reviewed objective once (existing goal: %s)", async (active) => {
-		const { session, provider } = await openSession({ active });
+		const { session, provider, ui } = await openSession({ active });
 		let prompt = "";
 		provider.setResponses([
 			draft,
@@ -390,6 +422,7 @@ describe("Pi SDK goal lifecycle", () => {
 		]);
 		await session.prompt(renderGoalAgentDraftingPrompt("New objective"));
 		expect(provider.state.callCount).toBe(2);
+		expect(ui.notify).not.toHaveBeenCalledWith("Goal start queued.", "info");
 		expect(prompt).toContain("Objective: New objective");
 		expect(prompt).toContain("Check the result");
 		expect(prompt).not.toContain("Original objective");

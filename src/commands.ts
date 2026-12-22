@@ -345,7 +345,7 @@ async function createOrReplaceGoal(
 			currentGoal: current ?? undefined,
 		}),
 	);
-	ctx.ui.notify("Goal draft queued for review.", "info");
+	if (ctx.mode !== "tui") ctx.ui.notify("Goal draft queued for review.", "info");
 }
 
 export async function confirmGoalReplacement(
@@ -457,7 +457,7 @@ export async function startActiveGoal(
 		deliverAs: "followUp",
 		expandPromptTemplates: false,
 	});
-	ctx.ui.notify("Goal start queued.", "info");
+	if (ctx.mode !== "tui") ctx.ui.notify("Goal start queued.", "info");
 	return true;
 }
 

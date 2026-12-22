@@ -223,6 +223,7 @@ Checked on 2026-12-22 with upstream Pi 1.11.0, Node.js 26.13.1 and the local ext
 
 Additional checks for draft review, blocking and completion in the same terminal setup:
 
+- Pasting a multiline `/goal` with a fenced TypeScript example showed `Don't`, `A & B` and `a < b` correctly, including after `/reload`. The transcript omitted the drafting instructions. Start used the edited criterion. Ctrl+O expanded the original proposal.
 - An invalid edit reopened with the text intact. Adding `plan  one.md` to the proposed `second.md` produced one start with exactly those two references. A separate request kept both spaces and treated `--start` inside a quoted filename as text.
 - `/goal import "plan  one.md" --start` showed the criterion, constraint and immediate start. Importing `second.md` kept the first objective. After `/compact`, one goal section contained both documents, both criteria and the saved progress.
 - The saved blocker `Need the API spec` prevented automatic work and `complete_goal`. Clearing it allowed one automatic turn, which stopped with `no-progress`. Completing with evidence then printed `Missing endpoint: /reset. No files changed.`

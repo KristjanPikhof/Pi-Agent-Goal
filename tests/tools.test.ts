@@ -37,6 +37,7 @@ function createHarness() {
 			renderCall?: (
 				args: Record<string, unknown>,
 				theme?: { fg: (token: string, text: string) => string; bold: (text: string) => string },
+				context?: { argsComplete: boolean; executionStarted: boolean; isPartial: boolean; expanded: boolean },
 			) => { render(width: number): string[] };
 			renderResult?: (
 				result: Record<string, unknown>,
@@ -541,6 +542,24 @@ describe("goal tool execution", () => {
 });
 
 describe("goal tool renderers", () => {
+	it("waits for complete draft arguments and collapses the original after review", () => {
+		const { pi, tools } = createHarness();
+		registerGoalTools(pi, vi.fn());
+		const render = tools.get("propose_goal_draft")!.renderCall!;
+		const streaming = { argsComplete: false, executionStarted: false, isPartial: true, expanded: false };
+		const args = { objective: "Review files", acceptanceCriteria: ["Report findings"] };
+		expect(render({}, undefined, streaming).render(60).join("").trim()).toBe("Drafting goal…");
+		expect(render({ objective: "Review fi" }, undefined, streaming).render(60).join("").trim()).toBe(
+			"Drafting goal…",
+		);
+		const reviewing = { ...streaming, executionStarted: true };
+		expect(render(args, undefined, reviewing).render(60).join("\n")).toContain("1. Report findings");
+		const restored = { ...streaming, isPartial: false };
+		expect(render(args, undefined, restored).render(60)).toEqual([]);
+		const expanded = render(args, undefined, { ...restored, expanded: true });
+		expect(expanded.render(60).join("\n")).toContain("Review files");
+	});
+
 	it("registered renderers use semantic theme tokens while preserving readable text", () => {
 		const { pi, tools } = createHarness();
 		registerGoalTools(pi, vi.fn());
@@ -602,7 +621,7 @@ describe("goal tool renderers", () => {
 				sourcePaths: ["plan.md"],
 			}),
 		).toBe(
-			"Propose goal draft\nObjective: Review branch\nAcceptance criteria:\n- Review the diff\n- Report risks\nSource paths: plan.md",
+			"Proposed goal\nReview branch\n\nAcceptance criteria\n1. Review the diff\n2. Report risks\n\nSource paths\n- plan.md",
 		);
 		expect(
 			formatUpdateGoalProgressToolCall({
