@@ -439,6 +439,25 @@ describe("goal tool execution", () => {
 		});
 	});
 
+	it("replaces supplied progress lists, preserves omitted fields and clears resolved blockers", () => {
+		const { pi, ctx, branch } = createHarness();
+		executeCreateGoal({ objective: "Compare docs", explicit_request: true }, ctx, pi);
+		executeUpdateGoalProgress({ done: ["Read plan"], current: "Compare", blocked: ["Need spec"] }, ctx, pi);
+		executeUpdateGoalProgress({ summary: "Requested spec" }, ctx, pi);
+		expect(latestGoalEntry(branch).state?.progress.blocked).toEqual(["Need spec"]);
+		executeUpdateGoalProgress(
+			{ done: ["Checked both", " Checked both "], blocked: [], current: "" },
+			ctx,
+			pi,
+		);
+		expect(latestGoalEntry(branch).state?.progress).toEqual({
+			done: ["Checked both"],
+			current: "",
+			blocked: [],
+			lastSummary: "Requested spec",
+		});
+	});
+
 	it("complete_goal and update_goal_progress reject paused goals", () => {
 		const { pi, ctx, branch } = createHarness();
 		executeCreateGoal({ objective: "Paused", explicit_request: true }, ctx, pi);

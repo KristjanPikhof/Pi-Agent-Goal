@@ -87,10 +87,18 @@ export const completeGoalParams = Type.Object(
 );
 export const updateGoalProgressParams = Type.Object(
 	{
-		done: Type.Optional(Type.Array(Type.String(), { description: "Completed progress items." })),
-		current: Type.Optional(Type.String({ description: "Current work item." })),
-		blocked: Type.Optional(Type.Array(Type.String(), { description: "Current blockers." })),
-		summary: Type.Optional(Type.String({ description: "Short progress summary." })),
+		done: Type.Optional(
+			Type.Array(Type.String(), { description: "All completed items, including earlier work." }),
+		),
+		current: Type.Optional(
+			Type.String({ description: "Current or next concrete step. Use an empty string to clear." }),
+		),
+		blocked: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "Unresolved blockers that stop automatic work and completion. Use [] once resolved.",
+			}),
+		),
+		summary: Type.Optional(Type.String({ description: "What changed and how you verified it." })),
 	},
 	{ additionalProperties: false, minProperties: 1 },
 );
@@ -217,11 +225,8 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		name: "update_goal_progress",
 		label: "Update Goal Progress",
 		description:
-			"Update execution progress for the active goal without changing objective, source docs, or criteria.",
-		promptSnippet: "Use update_goal_progress to update /goal progress fields only.",
-		promptGuidelines: [
-			"Use update_goal_progress only for meaningful implementation progress; it cannot rewrite objective, source docs, or acceptance criteria.",
-		],
+			"Record meaningful progress on an active goal. Supplied fields replace previous values, including lists. Omitted fields stay unchanged.",
+		promptSnippet: "Record results, the next step or blockers. Supplied lists replace saved lists.",
 		executionMode: "sequential",
 		parameters: updateGoalProgressParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -418,9 +423,9 @@ export function executeUpdateGoalProgress(
 		return refusalResult("Only active goals can receive progress updates.", "goal_inactive", current);
 
 	const progress: Partial<GoalProgress> = {
-		done: params.done,
+		done: params.done && normalizeStringList(params.done),
 		current: params.current,
-		blocked: params.blocked,
+		blocked: params.blocked && normalizeStringList(params.blocked),
 		lastSummary: params.summary,
 	};
 	const next = saveGoalState(
