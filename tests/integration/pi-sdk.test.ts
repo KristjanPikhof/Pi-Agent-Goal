@@ -148,6 +148,7 @@ describe("Pi SDK goal lifecycle", () => {
 		await vi.waitFor(() => expect(received).not.toBe(""));
 		await session.waitForIdle();
 		expect(received).toContain(JSON.stringify(prompt));
+		expect(ui.notify).not.toHaveBeenCalledWith("Goal draft queued for review.", "info");
 		const [transform] = session.extensionRunner.getMarkdownTransformers();
 		const render = (text: string, messageType: "user" | "assistant" = "user") =>
 			transform(text, { messageType, isStreaming: false, availableWidth: 80 });
@@ -410,7 +411,7 @@ describe("Pi SDK goal lifecycle", () => {
 	});
 
 	it.each([false, true])("starts the reviewed objective once (existing goal: %s)", async (active) => {
-		const { session, provider } = await openSession({ active });
+		const { session, provider, ui } = await openSession({ active });
 		let prompt = "";
 		provider.setResponses([
 			draft,
@@ -421,6 +422,7 @@ describe("Pi SDK goal lifecycle", () => {
 		]);
 		await session.prompt(renderGoalAgentDraftingPrompt("New objective"));
 		expect(provider.state.callCount).toBe(2);
+		expect(ui.notify).not.toHaveBeenCalledWith("Goal start queued.", "info");
 		expect(prompt).toContain("Objective: New objective");
 		expect(prompt).toContain("Check the result");
 		expect(prompt).not.toContain("Original objective");
