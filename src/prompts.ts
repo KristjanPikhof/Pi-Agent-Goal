@@ -73,7 +73,7 @@ export function renderGoalStartPrompt(goal: GoalState): string {
 export function renderContinuationPrompt(goal: GoalState): string {
 	return [
 		`Continue working toward active goal ${escapeXml(goal.goalId)}.`,
-		"Use the goal system section and saved progress. Finish if verified, otherwise take one verifiable step or report what blocks it.",
+		"Use the goal section. If the result is ready, call complete_goal with evidence, then report it. If blocked, record why with update_goal_progress and ask for help. Otherwise take one verifiable step.",
 	].join("\n");
 }
 

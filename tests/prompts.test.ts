@@ -139,6 +139,8 @@ describe("goal prompt rendering", () => {
 		expect(prompt).toContain("until verified or blocked");
 		expect(prompt).not.toContain("Acceptance criteria:");
 		const continuation = renderContinuationPrompt(goal());
+		expect(continuation).toContain("call complete_goal with evidence");
+		expect(continuation).toContain("record why with update_goal_progress");
 		expect(continuation).toContain("one verifiable step");
 		expect(continuation).not.toContain("docs/prd.md");
 	});
