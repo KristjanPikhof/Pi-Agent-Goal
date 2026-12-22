@@ -4,6 +4,7 @@
 
 - Use Pi 1.11.0 and Node.js 22.19.0 or later. Pi supplies the coding agent, TUI and TypeBox.
 - Goal drafts ask for observable results and keep explicit limits in the objective. Plain requests preserve spacing and quoted examples.
+- Pi's terminal shows your request with its original punctuation and code blocks. The proposal appears once the agent has finished drafting it. Press Ctrl+O after review to see the original proposal.
 - During drafting the agent can only propose a goal for review. Edit the objective, source paths and criteria before choosing Start. Invalid edits stay open for correction.
 - Import confirmations preview criteria and constraints, show which objective a merge keeps and flag an immediate start.
 - The agent must supply evidence to complete a goal. Pi can then show the final answer, including in print mode. Manual `/goal complete` still works.

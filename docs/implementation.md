@@ -169,6 +169,10 @@ The runtime compares the progress fields at the start and end of each automatic 
 
 ## UI behavior
 
+Pi stores the full drafting, start and continuation prompts as user messages. `registerMarkdownTransformer` changes only their appearance in the terminal. It restores the request's original Markdown and replaces the two handoff prompts with short status labels. The model, raw session entries and JSON output keep the full prompts.
+
+While Pi streams tool arguments, the review shows `Drafting goal…`. Once the arguments are complete, the proposal lists the objective, numbered criteria and any source paths. After review, the original proposal collapses. Expand tool output to inspect it or use `/goal status` to see the saved version.
+
 The UI uses public Pi primitives and degrades cleanly:
 
 - draft review uses `ctx.ui.select`, `ctx.ui.editor`, and `ctx.ui.confirm`,
