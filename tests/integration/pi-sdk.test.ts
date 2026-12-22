@@ -16,6 +16,7 @@ import {
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
+	type ExtensionFactory,
 	type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -25,7 +26,12 @@ import goalExtension, {
 	toGoalStateEntry,
 } from "../../src/index.js";
 
-async function openSession({ active = true, continuation = false, codemode = false } = {}) {
+async function openSession({
+	active = true,
+	continuation = false,
+	codemode = false,
+	extra = [] as ExtensionFactory[],
+} = {}) {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-goal-sdk-"));
 	const agentDir = join(cwd, "agent");
 	const provider = fauxProvider({ tokensPerSecond: 1_000_000 });
@@ -45,9 +51,11 @@ async function openSession({ active = true, continuation = false, codemode = fal
 		cwd,
 		agentDir,
 		settingsManager,
-		extensionFactories: codemode
-			? [goalExtension, createCodemodeExtension({ mode: "only" })]
-			: [goalExtension],
+		extensionFactories: [
+			goalExtension,
+			...(codemode ? [createCodemodeExtension({ mode: "only" })] : []),
+			...extra,
+		],
 		noExtensions: true,
 		noSkills: true,
 		noThemes: true,
@@ -96,7 +104,19 @@ async function openSession({ active = true, continuation = false, codemode = fal
 		setWidget: vi.fn(),
 	};
 	if (continuation) session.extensionRunner.setFlagValue("goal-continuation", true);
-	await session.bindExtensions({ uiContext: ui as unknown as ExtensionUIContext, mode: "tui", onError });
+	await session.bindExtensions({
+		uiContext: ui as unknown as ExtensionUIContext,
+		mode: "tui",
+		onError,
+		commandContextActions: {
+			waitForIdle: () => session.waitForIdle(),
+			newSession: vi.fn(),
+			fork: vi.fn(),
+			navigateTree: vi.fn(),
+			switchSession: vi.fn(),
+			reload: vi.fn(),
+		},
+	});
 	return { session, provider, ui, sessionManager };
 }
 
@@ -213,6 +233,88 @@ describe("Pi SDK goal lifecycle", () => {
 		expect(provider.state.callCount).toBe(1);
 		expect(prompt).not.toContain("<goal_context ");
 		expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
+	});
+
+	it.each([
+		["create_goal", { objective: "Unreviewed", explicit_request: true }],
+		["complete_goal", {}],
+		["update_goal_progress", { summary: "Unreviewed" }],
+		["codemode", { code: 'await tools.update_goal_progress({summary: "Unreviewed"})' }],
+	] as const)("prevents %s from changing a goal during drafting", async (tool, args) => {
+		const { session, provider, sessionManager } = await openSession({
+			active: tool !== "create_goal",
+			codemode: tool === "codemode",
+		});
+		const original = loadGoalState({ sessionManager });
+		provider.setResponses([reply(fauxToolCall(tool, args), { stopReason: "toolUse" }), reply("Stopped")]);
+		await session.prompt("/goal New objective --replace --start");
+		await vi.waitFor(() => expect(provider.state.callCount).toBeGreaterThan(0));
+		await session.waitForIdle();
+		expect(loadGoalState({ sessionManager })).toEqual(original);
+	});
+
+	it.each(["Cancel", "Start"])("honors the first %s when a reply includes two proposals", async (choice) => {
+		const { session, provider, sessionManager, ui } = await openSession({ active: false });
+		ui.select.mockResolvedValueOnce(choice);
+		const proposals = ["First", "Second"].map((objective) =>
+			fauxToolCall("propose_goal_draft", { objective, acceptanceCriteria: ["Verify"] }),
+		);
+		provider.setResponses([reply(proposals, { stopReason: "toolUse" }), reply("Started")]);
+		await session.prompt(renderGoalAgentDraftingPrompt("First"));
+		expect(ui.select).toHaveBeenCalledOnce();
+		expect(loadGoalState({ sessionManager })?.objective).toBe(choice === "Start" ? "First" : undefined);
+		expect(provider.state.callCount).toBe(choice === "Start" ? 2 : 1);
+	});
+
+	it("keeps goal context on an explicit start after another extension handles a draft", async () => {
+		const intercepted = vi.fn();
+		const { session, provider } = await openSession({
+			extra: [
+				(pi) => {
+					pi.on("input", (event) => {
+						if (!event.text.includes("<goal_request>")) return;
+						intercepted();
+						return { action: "handled" };
+					});
+				},
+			],
+		});
+		let prompt = "";
+		provider.setResponses([
+			(ctx) => {
+				prompt = getCurrentSystemPrompt(ctx.messages);
+				return reply("Started");
+			},
+		]);
+		await session.prompt("/goal New objective --replace");
+		await vi.waitFor(() => expect(intercepted).toHaveBeenCalledOnce());
+		await session.prompt("/goal start");
+		await vi.waitFor(() => expect(prompt).not.toBe(""));
+		await session.waitForIdle();
+		expect(prompt).toContain("Objective: Original objective");
+		expect(provider.state.callCount).toBe(1);
+	});
+
+	it.each(["work", "review"])("applies a pause during %s before any extra run", async (phase) => {
+		const { session, provider, sessionManager, ui } = await openSession({ continuation: true });
+		let pause: Promise<void> | undefined;
+		ui.select.mockImplementationOnce(async () => {
+			pause = session.prompt("/goal pause");
+			return "Start";
+		});
+		provider.setResponses([
+			() => {
+				if (phase === "review") return draft;
+				pause = session.prompt("/goal pause");
+				return reply("Finished this step");
+			},
+			reply("Unexpected start"),
+			reply("Unexpected continuation"),
+		]);
+		await session.prompt("Work");
+		await pause;
+		expect(loadGoalState({ sessionManager })?.status).toBe("paused");
+		expect(provider.state.callCount).toBe(1);
 	});
 
 	it("honors user input during draft review without sending an extra start", async () => {

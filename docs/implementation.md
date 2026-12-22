@@ -60,7 +60,7 @@ Important rules:
 | `/goal complete [--yes]`                | Mark an active goal complete.                                                                                                                                                                                                                                                                                         |
 | `/goal clear [--yes]`                   | Clear current goal state.                                                                                                                                                                                                                                                                                             |
 
-Mutating commands wait for idle and re-read current branch state before saving. This avoids racing active agent turns or goal replacement.
+If you issue a mutating command during a run, it suppresses the next automatic start or continuation immediately. The command waits for Pi to finish the current work and reads the selected branch again before saving. `/goal` and `/goal status` leave the run alone.
 
 ## Plain goal review
 
@@ -113,7 +113,9 @@ Tool policy denials return soft refusals with `details.status: "refused"` and a 
 
 ## System context and compaction
 
-The runtime adds the `goal` system-prompt section for active goals. It skips paused, complete and cleared goals. During a replacement draft, the command supplies the previous objective as reference and suppresses both its active instructions and automatic continuation, even if the model replies in prose.
+The runtime adds the `goal` system-prompt section for active goals. It skips paused, complete and cleared goals. It recognizes a draft when Pi starts the drafting prompt, so an input hook that consumes the request cannot affect the next run. Replacement drafts include the previous objective for reference and suppress automatic continuation, even if the model replies in prose.
+
+During drafting, the runtime blocks `create_goal`, `complete_goal` and `update_goal_progress`, including calls from Codemode. Pi executes every tool call in a batch, so the runtime also blocks duplicate proposals after the first review. Start and Cancel both end the decision for that run.
 
 The runtime still removes legacy `goal-context` messages from resumed sessions so old hidden entries cannot duplicate or override the current system section.
 

@@ -52,6 +52,7 @@ export interface GoalWorkflowContext {
 
 interface GoalCommandContext extends GoalWorkflowContext {
 	cwd: string;
+	isIdle?(): boolean;
 	waitForIdle(): Promise<void>;
 }
 
@@ -82,14 +83,14 @@ const CONTROL_COMMANDS = [
 ] as const;
 const RECOGNIZED_FLAGS = new Set(["--yes", "-y", "--replace", "--start"]);
 
-export function registerGoalCommand(pi: ExtensionAPI, onDraft?: () => void): void {
+export function registerGoalCommand(pi: ExtensionAPI, interruptRun?: () => void): void {
 	pi.registerCommand("goal", {
 		description: "Set or view the goal for a long-running task",
 		getArgumentCompletions: (prefix) => {
 			const items = CONTROL_COMMANDS.filter((command) => command.startsWith(prefix));
 			return items.length > 0 ? items.map((value) => ({ value, label: value })) : null;
 		},
-		handler: (args, ctx) => handleGoalCommand(pi, args, ctx, onDraft),
+		handler: (args, ctx) => handleGoalCommand(pi, args, ctx, interruptRun),
 	});
 }
 
@@ -97,7 +98,7 @@ export async function handleGoalCommand(
 	pi: ExtensionAPI,
 	args: string,
 	ctx: GoalCommandContext,
-	onDraft?: () => void,
+	interruptRun?: () => void,
 ): Promise<void> {
 	const parsed = parseGoalCommand(args);
 
@@ -113,6 +114,8 @@ export async function handleGoalCommand(
 		return;
 	}
 
+	// Pi dispatches slash commands before input hooks and drains automatic work before idle.
+	if (ctx.isIdle?.() === false) interruptRun?.();
 	if (parsed.kind === "import") {
 		await importGoal(pi, ctx, parsed);
 		return;
@@ -124,7 +127,7 @@ export async function handleGoalCommand(
 	try {
 		switch (parsed.kind) {
 			case "create":
-				await createOrReplaceGoal(pi, ctx, parsed, current, onDraft);
+				await createOrReplaceGoal(pi, ctx, parsed, current);
 				return;
 			case "start":
 				await startActiveGoal(pi, ctx, current?.goalId);
@@ -306,7 +309,6 @@ async function createOrReplaceGoal(
 	ctx: GoalCommandContext,
 	parsed: ParsedGoalCommand,
 	current: GoalState | null,
-	onDraft?: () => void,
 ): Promise<void> {
 	const objective = validateObjective(parsed.objective ?? "");
 	const action = await confirmGoalReplacement(ctx, current, parsed.replace, objective);
@@ -316,8 +318,6 @@ async function createOrReplaceGoal(
 		return;
 	}
 
-	// Suppress the old goal even if the model never calls the review tool.
-	onDraft?.();
 	await sendGoalPrompt(
 		pi,
 		ctx,

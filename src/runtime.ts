@@ -5,6 +5,7 @@ import { applyGoalUi, renderContinuationStatus } from "./ui.js";
 import {
 	GOAL_CONTEXT_CUSTOM_TYPE,
 	GOAL_SYSTEM_PROMPT_SECTION,
+	isGoalDraftingPrompt,
 	renderContinuationPrompt,
 	renderGoalSystemPromptSection,
 } from "./prompts.js";
@@ -75,12 +76,12 @@ export interface GoalContinuationDecision {
 
 interface GoalRun {
 	outcome?: AgentActivityOutcome;
-	drafting?: boolean;
+	draft?: "requested" | "reviewed";
 	reviewedGoalId?: string;
 	interrupted?: boolean;
 }
 
-export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void {
+export function registerGoalRuntime(pi: ExtensionAPI) {
 	const continuationState = createGoalContinuationState();
 	let run: GoalRun = {};
 
@@ -96,11 +97,29 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void
 	});
 
 	pi.on("before_agent_start", (event, ctx) => {
-		// A replacement request already includes the old objective for reference only.
-		if (run.drafting) return;
+		// An input hook can consume a submitted draft before a run starts.
+		if (event.messageType === "user" && isGoalDraftingPrompt(event.prompt)) {
+			run.draft = "requested";
+			return;
+		}
 		const goal = loadGoalState(ctx);
 		if (!isActiveGoal(goal)) return;
 		event.systemPromptOptions.sections[GOAL_SYSTEM_PROMPT_SECTION] = renderGoalSystemPromptSection(goal);
+	});
+
+	pi.on("tool_call", ({ toolName }) => {
+		if (!run.draft) return;
+		// Pi runs every call in a batch, even after a tool returns terminate: true.
+		if (toolName === "propose_goal_draft" && run.draft === "reviewed") {
+			return { block: true, terminate: true, reason: "This run already reviewed a goal proposal." };
+		}
+		if (["create_goal", "complete_goal", "update_goal_progress"].includes(toolName)) {
+			return {
+				block: true,
+				terminate: true,
+				reason: "Only propose_goal_draft can save a goal during review.",
+			};
+		}
 	});
 
 	pi.on("context", (event) => {
@@ -114,8 +133,7 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void
 	pi.on("input", (event, ctx) => {
 		if (event.source === "extension") return;
 		// Pi may drain user input before the settlement hook sees the queue.
-		if (event.streamingBehavior) run.interrupted = true;
-		else run = {};
+		if (event.streamingBehavior || !ctx.isIdle()) run.interrupted = true;
 		if (continuationState.queuedGoalId || continuationState.runningGoalId) {
 			stopGoalContinuation(pi, continuationState, "user-interrupt");
 			updateContinuationStatus(ctx, continuationState);
@@ -131,7 +149,7 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void
 	});
 
 	pi.on("agent_settled", async (event, ctx) => {
-		const { outcome, drafting, reviewedGoalId, interrupted } = run;
+		const { outcome, draft, reviewedGoalId, interrupted } = run;
 		run = {};
 		if (event.aborted || interrupted || outcome === "aborted" || outcome === "error") {
 			stopGoalContinuation(pi, continuationState, outcome === "error" ? "error" : "user-interrupt");
@@ -140,7 +158,7 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void
 		}
 		if (outcome !== "completed") return;
 		const stopped = finishRunningGoalContinuation(pi, continuationState, ctx);
-		if (drafting) {
+		if (draft) {
 			// A follow-up inside the drafting run would reuse its stale system prompt.
 			if (reviewedGoalId && ctx.isIdle() && !ctx.hasPendingMessages()) {
 				await startActiveGoal(pi, ctx, reviewedGoalId);
@@ -168,9 +186,14 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void
 		updateContinuationStatus(ctx, continuationState);
 	});
 
-	return (goalId) => {
-		run.drafting = true;
-		run.reviewedGoalId = goalId;
+	return {
+		interruptRun() {
+			run.interrupted = true;
+		},
+		onDraftReview(goalId?: string) {
+			run.draft = "reviewed";
+			run.reviewedGoalId = goalId;
+		},
 	};
 }
 

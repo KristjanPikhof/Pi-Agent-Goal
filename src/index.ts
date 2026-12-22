@@ -92,7 +92,7 @@ export type {
 } from "./types.js";
 
 export default function goalExtension(pi: ExtensionAPI): void {
-	const onDraftReview = registerGoalRuntime(pi);
-	registerGoalCommand(pi, onDraftReview);
+	const { interruptRun, onDraftReview } = registerGoalRuntime(pi);
+	registerGoalCommand(pi, interruptRun);
 	registerGoalTools(pi, onDraftReview);
 }

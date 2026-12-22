@@ -2,6 +2,11 @@ import type { GoalSourceDoc, GoalState } from "./types.js";
 
 export const GOAL_CONTEXT_CUSTOM_TYPE = "goal-context";
 export const GOAL_SYSTEM_PROMPT_SECTION = "goal";
+const GOAL_DRAFT_INTRO = "You are drafting a user-reviewable /goal proposal from the user's plain request.";
+
+export function isGoalDraftingPrompt(prompt: string): boolean {
+	return prompt.includes(`${GOAL_DRAFT_INTRO}\n`) && prompt.includes("<goal_request>");
+}
 
 export interface GoalDraftingPromptOptions {
 	start?: boolean;
@@ -14,7 +19,7 @@ export function renderGoalAgentDraftingPrompt(
 	options: GoalDraftingPromptOptions = {},
 ): string {
 	return [
-		"You are drafting a user-reviewable /goal proposal from the user's plain request.",
+		GOAL_DRAFT_INTRO,
 		"Do not answer in prose. Call the propose_goal_draft tool exactly once with the draft fields.",
 		"This is a proposal step only: propose_goal_draft opens user review and does not persist the goal by itself.",
 		"Do not call create_goal for this drafting flow; create_goal is only for already-approved, explicit persistence requests.",
