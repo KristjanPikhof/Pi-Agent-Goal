@@ -40,8 +40,8 @@ export interface GoalWorkflowContext {
 	sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
 	ui: {
 		notify(message: string, level?: "info" | "warning" | "error"): void;
-		confirm(title: string, message: string): Promise<boolean>;
-		select?(title: string, options: string[]): Promise<string | undefined>;
+		confirm(title: string, message: string, options?: { signal?: AbortSignal }): Promise<boolean>;
+		select?(title: string, options: string[], dialog?: { signal?: AbortSignal }): Promise<string | undefined>;
 		editor(title: string, initialValue: string): Promise<string | undefined>;
 		setStatus(key: string, value: string | undefined): void;
 		setWidget(key: string, value: string[] | undefined): void;
@@ -65,8 +65,6 @@ export interface SaveReviewedGoalOptions {
 	proposal: GoalDraftProposal;
 	action: "create" | "replace";
 	sourceDocs?: GoalSourceDoc[];
-	successMessage?: string;
-	staleMessage?: string;
 }
 
 const CONTROL_COMMANDS = new Set([
@@ -339,6 +337,7 @@ export async function confirmGoalReplacement(
 	current: GoalState | null,
 	replace: boolean,
 	proposedObjective: string,
+	signal?: AbortSignal,
 ): Promise<"create" | "replace" | null> {
 	if (!current) return "create";
 	if (!replace) {
@@ -352,6 +351,7 @@ export async function confirmGoalReplacement(
 		const ok = await ctx.ui.confirm(
 			"Replace current goal?",
 			`Current: ${current.objective}\n\nNew: ${proposedObjective}`,
+			{ signal },
 		);
 		if (!ok) {
 			ctx.ui.notify("Goal replacement cancelled.", "info");
@@ -368,15 +368,14 @@ export function saveReviewedGoal(
 ): GoalState | null {
 	const latest = loadGoalState(ctx);
 	if (options.current?.goalId !== latest?.goalId) {
-		ctx.ui.notify(options.staleMessage ?? "Goal changed before saving. Re-run the command.", "error");
+		ctx.ui.notify("Goal changed before saving. Re-run /goal with your objective.", "error");
 		return null;
 	}
 
-	const action = latest ? "replace" : options.action;
 	const next = saveGoalState(
 		api,
 		{
-			action,
+			action: options.action,
 			goalId: crypto.randomUUID(),
 			objective: validateObjective(options.proposal.objective),
 			sourceDocs: options.sourceDocs,
@@ -387,10 +386,6 @@ export function saveReviewedGoal(
 		latest,
 	);
 	updateGoalUi(ctx, next);
-	ctx.ui.notify(
-		options.successMessage ?? (options.action === "replace" ? "Goal replaced." : "Goal created."),
-		"info",
-	);
 	return next;
 }
 
@@ -578,16 +573,19 @@ function updateGoalUi(ctx: GoalWorkflowContext, goal: GoalState | null): void {
 export async function reviewGoalProposal(
 	ctx: GoalWorkflowContext,
 	initialProposal: GoalDraftProposal,
+	signal?: AbortSignal,
 ): Promise<GoalDraftProposal | null> {
 	let proposal = initialProposal;
 
 	while (true) {
-		const choice = await ctx.ui.select?.("Review generated goal proposal", ["Start", "Edit", "Cancel"]);
+		signal?.throwIfAborted();
+		const title =
+			proposal === initialProposal
+				? "Review generated goal proposal"
+				: `Review edited goal proposal\n${renderEditableGoalDraft(proposal)}`;
+		const choice = await ctx.ui.select?.(title, ["Start", "Edit", "Cancel"], { signal });
 		if (choice === "Start") return proposal;
-		if (choice === "Cancel" || choice === undefined) {
-			ctx.ui.notify("Goal proposal cancelled; no goal was saved.", "info");
-			return null;
-		}
+		if (choice === "Cancel" || choice === undefined) return null;
 		if (choice !== "Edit") continue;
 
 		const edited = await ctx.ui.editor("Edit goal proposal", renderEditableGoalDraft(proposal));

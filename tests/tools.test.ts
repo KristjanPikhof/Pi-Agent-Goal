@@ -236,7 +236,9 @@ describe("goal tool execution", () => {
 			onReview,
 		);
 
-		expect(ui.select).toHaveBeenCalledWith("Review generated goal proposal", ["Start", "Edit", "Cancel"]);
+		expect(ui.select).toHaveBeenCalledWith("Review generated goal proposal", ["Start", "Edit", "Cancel"], {
+			signal: undefined,
+		});
 		expect(latestGoalEntry(branch).action).toBe("create");
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Ship reviewed goal",
@@ -249,7 +251,7 @@ describe("goal tool execution", () => {
 			details: {
 				status: "saved",
 				action: "create",
-				startQueued: true,
+				startRequested: true,
 				draftId: "draft-1",
 				commandId: "command-1",
 			},
@@ -273,12 +275,17 @@ describe("goal tool execution", () => {
 
 		expect(ui.notify).toHaveBeenCalledWith("Goal draft must include a non-empty Objective section.", "error");
 		expect(ui.editor).toHaveBeenCalledTimes(2);
+		expect(ui.select).toHaveBeenLastCalledWith(
+			expect.stringContaining("- edited criterion"),
+			["Start", "Edit", "Cancel"],
+			expect.anything(),
+		);
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Edited goal",
 			acceptanceCriteria: ["edited criterion"],
 		});
 		expect(onReview).toHaveBeenLastCalledWith(latestGoalEntry(branch).state?.goalId);
-		expect(result.details).toMatchObject({ status: "saved", startQueued: true });
+		expect(result.details).toMatchObject({ status: "saved", startRequested: true });
 	});
 
 	it("propose_goal_draft cancellation and no-UI policy do not save", async () => {
@@ -339,6 +346,7 @@ describe("goal tool execution", () => {
 		expect(replace.ui.confirm).toHaveBeenCalledWith(
 			"Replace current goal?",
 			expect.stringContaining("Old goal"),
+			{ signal: undefined },
 		);
 		expect(latestGoalEntry(replace.branch).action).toBe("replace");
 		expect(latestGoalEntry(replace.branch).state?.objective).toBe("New goal");
@@ -526,9 +534,10 @@ describe("goal tool renderers", () => {
 			formatProposeGoalDraftToolCall({
 				objective: "Review branch",
 				acceptanceCriteria: ["Review the diff", "Report risks"],
+				sourcePaths: ["plan.md"],
 			}),
 		).toBe(
-			"Propose goal draft\nObjective: Review branch\nAcceptance criteria:\n- Review the diff\n- Report risks",
+			"Propose goal draft\nObjective: Review branch\nAcceptance criteria:\n- Review the diff\n- Report risks\nSource paths: plan.md",
 		);
 		expect(
 			formatUpdateGoalProgressToolCall({

@@ -127,7 +127,7 @@ export type GoalTheme = {
 	bold?: (text: string) => string;
 };
 
-export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: string | null) => void): void {
+export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: string) => void): void {
 	pi.registerTool({
 		name: "get_goal",
 		annotations: { readOnlyHint: true, openWorldHint: false },
@@ -317,11 +317,12 @@ export async function executeProposeGoalDraft(
 	params: ProposeGoalDraftToolInput,
 	ctx: GoalToolContext,
 	pi: Pick<ExtensionAPI, "appendEntry">,
-	onDraftReview: (goalId: string | null) => void,
+	onDraftReview: (goalId?: string) => void,
 	signal?: AbortSignal,
 ): Promise<GoalToolResult> {
 	// A declined or failed review must not restart the previous goal.
-	onDraftReview(null);
+	onDraftReview();
+	signal?.throwIfAborted();
 	const normalized = normalizeGoalDraftParams(params);
 	if (!normalized.ok) throw goalToolError(normalized.message, normalized.code);
 
@@ -344,6 +345,7 @@ export async function executeProposeGoalDraft(
 		current,
 		false,
 		normalized.proposal.objective,
+		signal,
 	);
 	if (!action) {
 		return {
@@ -353,7 +355,7 @@ export async function executeProposeGoalDraft(
 		};
 	}
 
-	const review = await reviewGoalProposal(ctx as GoalWorkflowContext, normalized.proposal);
+	const review = await reviewGoalProposal(ctx as GoalWorkflowContext, normalized.proposal, signal);
 	if (!review) {
 		return {
 			content: [{ type: "text", text: "Goal draft cancelled. No goal was saved." }],
@@ -371,9 +373,6 @@ export async function executeProposeGoalDraft(
 		proposal: reviewed.proposal,
 		action,
 		sourceDocs: sourceDocsFromPaths(normalized.sourcePaths),
-		successMessage:
-			action === "replace" ? "Goal draft accepted and replaced." : "Goal draft accepted and saved.",
-		staleMessage: "Goal changed before saving. Re-run /goal draft for the current goal.",
 	});
 	if (!next) {
 		throw goalToolError("Goal changed before saving. No goal was saved.", "stale_goal");
@@ -381,11 +380,11 @@ export async function executeProposeGoalDraft(
 
 	onDraftReview(next.goalId);
 	return {
-		content: [{ type: "text", text: `Saved goal draft and queued Start: ${next.objective}` }],
+		content: [{ type: "text", text: `Saved goal draft: ${next.objective}` }],
 		details: {
 			status: "saved",
 			action,
-			startQueued: true,
+			startRequested: true,
 			goal: next,
 			draftId: normalized.draftId,
 			commandId: normalized.commandId,
@@ -473,6 +472,8 @@ export function formatProposeGoalDraftToolCall(input: ProposeGoalDraftToolInput,
 	if (criteria.length > 0) {
 		lines.push("Acceptance criteria:", ...criteria.map((item) => `- ${item}`));
 	}
+	const paths = normalizeStringList(input.sourcePaths);
+	if (paths.length) lines.push(`Source paths: ${paths.join(", ")}`);
 	return formatGoalToolCall("propose_goal_draft", lines.join("\n"), theme);
 }
 

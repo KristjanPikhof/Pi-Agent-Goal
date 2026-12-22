@@ -93,6 +93,6 @@ export type {
 
 export default function goalExtension(pi: ExtensionAPI): void {
 	const onDraftReview = registerGoalRuntime(pi);
-	registerGoalCommand(pi, () => onDraftReview(null));
+	registerGoalCommand(pi, onDraftReview);
 	registerGoalTools(pi, onDraftReview);
 }

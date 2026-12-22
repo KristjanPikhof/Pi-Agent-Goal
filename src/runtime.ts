@@ -80,7 +80,7 @@ interface GoalRun {
 	interrupted?: boolean;
 }
 
-export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) => void {
+export function registerGoalRuntime(pi: ExtensionAPI): (goalId?: string) => void {
 	const continuationState = createGoalContinuationState();
 	let run: GoalRun = {};
 
@@ -170,7 +170,7 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) =
 
 	return (goalId) => {
 		run.drafting = true;
-		run.reviewedGoalId = goalId ?? undefined;
+		run.reviewedGoalId = goalId;
 	};
 }
 
