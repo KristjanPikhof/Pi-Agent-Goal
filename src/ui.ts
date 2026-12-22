@@ -8,14 +8,14 @@ export const GOAL_USAGE = [
 	"  /goal start                Start work on the active goal once",
 	"  /goal status               Show expanded goal status",
 	"  /goal import <path> [--yes] [--start]  Import a file or folder (quote paths containing flags)",
-	"  /goal edit                 Edit the objective (interactive UI only)",
+	"  /goal edit                 Edit the objective and acceptance criteria (interactive only)",
 	"  /goal pause                Pause the active goal",
 	"  /goal resume [--start]     Resume a paused goal",
 	"  /goal clear [--yes]        Clear the current goal",
 	"  /goal complete [--yes]     Mark the current goal complete",
 	"",
 	"Interactive mode: review, edit, or cancel the drafted objective and acceptance criteria before starting.",
-	"Non-interactive mode: use --yes for destructive/import confirmations and --replace to replace goals.",
+	"Non-interactive mode: plain drafts still need review. Use /goal import <path> --yes --start or /goal resume --start.",
 ].join("\n");
 
 export interface GoalUiContext {
@@ -81,16 +81,18 @@ interface GoalWidgetRenderOptions {
 	width?: number;
 }
 
-export function renderGoalSummary(goal: GoalState): string {
-	const lines = [
-		`Goal: ${goal.objective}`,
-		`Status: ${goal.status}`,
-		`Progress: ${renderProgressSummary(goal.progress)}`,
-	];
-
+function goalHeading(goal: GoalState): string[] {
+	const lines = [`Goal: ${goal.objective}`, `Status: ${goal.status}`];
+	if (goal.status === "complete") return lines;
+	lines.push(`Progress: ${renderProgressSummary(goal.progress)}`);
 	if (goal.progress.current) lines.push(`Current: ${goal.progress.current}`);
-	if (goal.progress.blocked.length > 0) lines.push(`Blocked: ${goal.progress.blocked.length} item(s)`);
-	if (goal.acceptanceCriteria.length > 0) lines.push(`Acceptance: ${goal.acceptanceCriteria.length} item(s)`);
+	if (goal.progress.blocked.length) lines.push(`Blocked: ${goal.progress.blocked.join("; ")}`);
+	return lines;
+}
+
+export function renderGoalSummary(goal: GoalState): string {
+	const lines = goalHeading(goal);
+	if (goal.acceptanceCriteria.length) lines.push(`Acceptance criteria: ${goal.acceptanceCriteria.length}`);
 	if (goal.sourceDocs.length > 0)
 		lines.push(`Source docs: ${goal.sourceDocs.map((doc) => doc.path).join(", ")}`);
 	lines.push(`Next actions: ${nextActionsForStatus(goal)}`);
@@ -100,7 +102,7 @@ export function renderGoalSummary(goal: GoalState): string {
 
 export function renderGoalStatus(goal: GoalState, symbols = getGoalSymbols()): string {
 	return [
-		renderGoalSummary(goal),
+		...goalHeading(goal),
 		"",
 		"Acceptance criteria:",
 		...formatAcceptanceCriteriaList(goal.acceptanceCriteria),
@@ -108,20 +110,13 @@ export function renderGoalStatus(goal: GoalState, symbols = getGoalSymbols()): s
 		"Constraints:",
 		...formatList(goal.constraints),
 		"",
-		"Progress done:",
+		"Completed work:",
 		...formatCompletedList(goal.progress.done, symbols),
-		"",
-		"Current work:",
-		`- ${goal.progress.current || "none"}`,
-		"",
-		"Blocked:",
-		...formatList(goal.progress.blocked),
 		"",
 		"Source docs:",
 		...formatList(goal.sourceDocs.map((doc) => `${doc.path} (${doc.kind}): ${doc.brief}`)),
 		"",
-		"Commands:",
-		`- ${nextActionsForStatus(goal)}`,
+		`Next actions: ${nextActionsForStatus(goal)}`,
 	].join("\n");
 }
 
@@ -267,9 +262,10 @@ function statusLabel(status: GoalStatus): string {
 }
 
 function nextActionsForStatus(goal: GoalState): string {
-	if (goal.status === "active") return "/goal status, /goal pause, /goal complete, /goal clear";
-	if (goal.status === "paused") return "/goal resume, /goal status, /goal clear";
-	return "/goal status, /goal clear, or /goal <objective> --replace";
+	if (goal.status === "complete") return "/goal status, /goal clear, or /goal <objective> --replace";
+	if (goal.status === "paused") return "/goal resume, /goal resume --start, /goal status, /goal clear";
+	if (goal.progress.blocked.length) return "Address the blockers in chat, or use /goal edit or /goal pause.";
+	return "/goal start, /goal status, /goal edit, /goal pause, /goal complete, /goal clear";
 }
 
 function formatList(items: string[]): string[] {

@@ -100,20 +100,37 @@ describe("goal UI renderers", () => {
 		const summary = renderGoalSummary(goal());
 		expect(summary).toContain("Goal: Ship polished goal UI");
 		expect(summary).toContain("Status: active");
-		expect(summary).toContain("Next actions: /goal status, /goal pause, /goal complete, /goal clear");
+		expect(summary).toContain("Blocked: manual TUI smoke pending");
+		expect(summary).toContain("Address the blockers in chat");
+		expect(summary).not.toContain("/goal complete");
 
 		const status = renderGoalStatus(goal());
 		expect(status).toContain("Acceptance criteria:\n- Status command reflects state");
-		expect(status).toContain("Progress done:\n✓ state wired");
-		expect(status).toContain("Current work:\n- polishing widgets");
+		expect(status).toContain("Completed work:\n✓ state wired");
+		expect(status).toContain("Current: polishing widgets");
 		expect(status).toContain("Source docs:\n- docs/prd.md (prd): PRD brief");
-		expect(status).toContain("Commands:");
+		expect(status.match(/Next actions:/g)).toHaveLength(1);
+		expect(status.match(/manual TUI smoke pending/g)).toHaveLength(1);
 
 		const emptyCriteriaStatus = renderGoalStatus(goal({ acceptanceCriteria: [] }));
 		expect(emptyCriteriaStatus).toContain(
 			"No acceptance criteria were specified for this goal; use the objective as the source of truth.",
 		);
 		expect(emptyCriteriaStatus).not.toContain("Acceptance criteria:\n- none");
+	});
+
+	it("suggests commands that match the goal state and hides stale work after completion", () => {
+		const active = goal({ progress: { done: [], blocked: [], lastSummary: "" } });
+		expect(renderGoalSummary(active)).toContain("Next actions: /goal start");
+		expect(renderGoalStatus(active)).toContain("/goal edit");
+		expect(renderGoalSummary(goal({ status: "paused" }))).toContain("/goal resume --start");
+		for (const render of [renderGoalSummary, renderGoalStatus]) {
+			const complete = render(goal({ status: "complete" }));
+			expect(complete).toContain("Status: complete");
+			expect(complete).not.toContain("polishing widgets");
+			expect(complete).not.toContain("manual TUI smoke pending");
+			expect(complete).not.toContain("/goal start");
+		}
 	});
 
 	it("clears footer status while applying widgets and no-ops without UI methods", () => {
