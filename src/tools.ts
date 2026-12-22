@@ -35,10 +35,10 @@ const getGoalOutput = Type.Object({
 });
 export const createGoalParams = Type.Object(
 	{
-		objective: Type.String({ description: "The concrete user-approved objective to start pursuing." }),
+		objective: Type.String({ description: "The approved objective to save." }),
 		explicit_request: Type.Boolean({
 			description:
-				"Must be true only when the user or system/developer instructions explicitly requested a goal.",
+				"True only when the user or system/developer instructions explicitly authorize saving this goal.",
 		}),
 		source_paths: Type.Optional(
 			Type.Array(Type.String(), {
@@ -55,24 +55,21 @@ export const createGoalParams = Type.Object(
 );
 export const proposeGoalDraftParams = Type.Object(
 	{
-		objective: Type.String({ description: "The concise objective for the proposed /goal draft." }),
+		objective: Type.String({ description: "Requested outcome, including constraints and exclusions." }),
 		description: Type.Optional(
-			Type.String({
-				description:
-					"Optional short context summary for result metadata; not persisted unless folded into objective or acceptance criteria.",
-			}),
+			Type.String({ description: "Unsaved note. Put all requirements in objective or acceptanceCriteria." }),
 		),
 		acceptanceCriteria: Type.Array(Type.String(), {
-			description: "Concrete, editable completion checks directly implied by the user's request.",
+			description: "Observable results that demonstrate the requested outcomes and constraints.",
 			minItems: 1,
 		}),
 		sourcePaths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Optional source paths explicitly associated with this goal draft.",
+				description: "Literal paths from the request only. Use [] if none were given.",
 			}),
 		),
 		startImmediately: Type.Optional(
-			Type.Boolean({ description: "True when the draft should offer Start as the intended action." }),
+			Type.Boolean({ description: "Records --start intent only. The user must still choose Start." }),
 		),
 		draftId: Type.Optional(Type.String({ description: "Optional model-generated draft correlation id." })),
 		commandId: Type.Optional(Type.String({ description: "Optional /goal drafting command correlation id." })),
@@ -95,16 +92,10 @@ export const updateGoalProgressParams = Type.Object(
 	{ additionalProperties: false, minProperties: 1 },
 );
 
-export const proposeGoalDraftPromptSnippet =
-	"Use propose_goal_draft to draft a reviewable /goal proposal exactly once; do not persist it directly.";
+export const proposeGoalDraftPromptSnippet = "Open a /goal proposal for user review.";
 
 export const proposeGoalDraftPromptGuidelines = [
-	"Use propose_goal_draft for plain /goal drafting turns that need user review before anything is saved.",
-	"Preserve the user's meaning and boundaries; do not invent unrelated scope or silently drop constraints.",
-	"Provide objective and editable acceptanceCriteria with concrete completion checks directly implied by the request; include description only as optional non-persisted context metadata.",
-	"Do not leave acceptanceCriteria empty for the drafting flow; if details are uncertain, make the uncertainty explicit rather than creating unrelated checks.",
-	"Call propose_goal_draft exactly once instead of replying with the draft in prose.",
-	"Do not use create_goal for this flow: create_goal persists an already-approved goal after explicit authorization, while propose_goal_draft only opens review.",
+	"For plain /goal drafts, call propose_goal_draft once and wait for review. Only Start saves the draft.",
 ] as const;
 
 export type CreateGoalToolInput = Static<typeof createGoalParams>;
@@ -134,11 +125,7 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		outputSchema: getGoalOutput,
 		label: "Get Goal",
 		description: "Get the current long-running goal state and source paths.",
-		promptSnippet:
-			"Use get_goal to read the current /goal state, status, progress, acceptance criteria, and source paths.",
-		promptGuidelines: [
-			"Use get_goal when you need the current long-running objective before acting on goal state.",
-		],
+		promptSnippet: "Read the saved goal, criteria, progress and source paths when needed.",
 		executionMode: "sequential",
 		parameters: getGoalParams,
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
@@ -154,12 +141,10 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		exposure: "model-only",
 		label: "Create Goal",
 		description:
-			"Create a goal only when explicitly requested by the user or system/developer instructions. Refuses if a goal exists.",
-		promptSnippet: "Use create_goal to persist a user-approved /goal only when no goal exists.",
+			"Save an already approved goal on explicit user or system/developer request. Refuses if a goal exists.",
+		promptSnippet: "Save an explicitly approved goal when none exists.",
 		promptGuidelines: [
-			"Use create_goal only when the user or system/developer instructions explicitly ask to persist an already-approved goal; do not infer goals from ordinary tasks.",
-			"Do not use create_goal for agent-drafted /goal proposals; use propose_goal_draft so the user can review objective and acceptance criteria first.",
-			"create_goal refuses if a goal already exists; do not use it to rewrite an existing objective.",
+			"Use create_goal only with explicit permission to save. Ordinary tasks and draft requests give no such permission.",
 		],
 		executionMode: "sequential",
 		parameters: createGoalParams,

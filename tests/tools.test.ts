@@ -107,37 +107,15 @@ describe("goal tool schemas and registration", () => {
 		expect([...tools.values()].every((tool) => tool.executionMode === "sequential")).toBe(true);
 	});
 
-	it("documents propose_goal_draft as the review-only drafting path separate from create_goal", () => {
-		expect(proposeGoalDraftPromptSnippet).toContain("Use propose_goal_draft");
-		expect(proposeGoalDraftPromptSnippet).toContain("do not persist");
-		expect(proposeGoalDraftPromptGuidelines).toEqual(
-			expect.arrayContaining([
-				expect.stringContaining("Use propose_goal_draft for plain /goal drafting turns"),
-				expect.stringContaining("Preserve the user's meaning and boundaries"),
-				expect.stringContaining("editable acceptanceCriteria"),
-				expect.stringContaining("Do not leave acceptanceCriteria empty"),
-				expect.stringContaining("Call propose_goal_draft exactly once"),
-				expect.stringContaining("create_goal persists an already-approved goal"),
-			]),
-		);
-
+	it("scopes Pi's global guidelines to their tools and distinguishes review from permission to save", () => {
 		const { pi, tools } = createHarness();
 		registerGoalTools(pi, vi.fn());
-		const createGoalGuidance = tools.get("create_goal")?.promptGuidelines?.join("\n") ?? "";
-		expect(createGoalGuidance).toContain("persist an already-approved goal");
-		expect(createGoalGuidance).toContain("Do not use create_goal for agent-drafted /goal proposals");
-		expect(createGoalGuidance).toContain("use propose_goal_draft");
-
-		for (const toolName of [
-			"get_goal",
-			"create_goal",
-			"propose_goal_draft",
-			"complete_goal",
-			"update_goal_progress",
-		]) {
-			const tool = tools.get(toolName);
-			expect(tool?.promptSnippet).toContain(toolName);
-			expect(tool?.promptGuidelines?.join("\n")).toContain(toolName);
+		expect(proposeGoalDraftPromptSnippet).toContain("user review");
+		expect(proposeGoalDraftPromptGuidelines.join(" ")).toContain("Only Start saves");
+		expect(tools.get("create_goal")?.promptGuidelines?.join(" ")).toContain("explicit permission to save");
+		for (const tool of tools.values()) {
+			expect(tool.promptSnippet).toBeTruthy();
+			for (const rule of tool.promptGuidelines ?? []) expect(rule).toContain(tool.name);
 		}
 	});
 });
