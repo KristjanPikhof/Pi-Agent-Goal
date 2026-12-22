@@ -106,22 +106,22 @@ export async function handleGoalCommand(
 		const current = loadGoalState(ctx);
 		if (!current) {
 			ctx.ui.notify(GOAL_USAGE, "info");
-			updateGoalUi(ctx, null);
+			applyGoalUi(ctx, null);
 			return;
 		}
 		ctx.ui.notify(parsed.kind === "status" ? renderGoalStatus(current) : renderGoalSummary(current), "info");
-		updateGoalUi(ctx, current);
+		applyGoalUi(ctx, current);
 		return;
 	}
 
 	// Pi dispatches slash commands before input hooks and drains automatic work before idle.
 	if (ctx.isIdle?.() === false) interruptRun?.();
+	await ctx.waitForIdle();
 	if (parsed.kind === "import") {
 		await importGoal(pi, ctx, parsed);
 		return;
 	}
 
-	await ctx.waitForIdle();
 	const current = loadGoalState(ctx);
 
 	try {
@@ -229,31 +229,26 @@ function commandFlags(flags: Set<string>) {
 	};
 }
 
+function loadImportTarget(ctx: GoalCommandContext): GoalState | null {
+	const goal = loadGoalState(ctx);
+	if (goal && goal.status !== "active") {
+		throw new Error(
+			`Cannot import docs into a ${goal.status} goal. Run /goal resume first, or /goal clear --yes before creating a new goal from docs.`,
+		);
+	}
+	return goal;
+}
+
 async function importGoal(
 	pi: ExtensionAPI,
 	ctx: GoalCommandContext,
 	parsed: ParsedGoalCommand,
 ): Promise<void> {
-	await ctx.waitForIdle();
 	try {
-		const current = loadGoalState(ctx);
-		if (current && current.status !== "active") {
-			ctx.ui.notify(
-				`Cannot import docs into a ${current.status} goal. Run /goal resume first, or /goal clear --yes before creating a new goal from docs.`,
-				"error",
-			);
-			return;
-		}
-
+		const current = loadImportTarget(ctx);
 		const imported = await importGoalSources(parsed.path ?? "", { cwd: ctx.cwd });
-		const summary = [
-			`Objective: ${imported.objective}`,
-			`Source docs: ${imported.sourceDocs.map((doc) => doc.path).join(", ")}`,
-			`Acceptance criteria: ${imported.acceptanceCriteria.length}`,
-			`Constraints: ${imported.constraints.length}`,
-			`Risks: ${imported.risks.length}`,
-			`Open questions: ${imported.openQuestions.length}`,
-		].join("\n");
+		const { objective, sourceDocs, acceptanceCriteria, constraints } = imported;
+		const paths = sourceDocs.map((doc) => doc.path).join(", ");
 
 		if (!parsed.confirmed) {
 			if (!ctx.hasUI) {
@@ -263,6 +258,14 @@ async function importGoal(
 				);
 				return;
 			}
+			const summary = [
+				`Objective: ${objective}`,
+				`Source docs: ${paths}`,
+				`Acceptance criteria: ${acceptanceCriteria.length}`,
+				`Constraints: ${constraints.length}`,
+				`Risks: ${imported.risks.length}`,
+				`Open questions: ${imported.openQuestions.length}`,
+			].join("\n");
 			const ok = await ctx.ui.confirm(
 				current ? "Import docs into current goal?" : "Create goal from import?",
 				summary,
@@ -273,49 +276,34 @@ async function importGoal(
 			}
 		}
 
-		const latest = loadGoalState(ctx);
-		if (latest && latest.status !== "active") {
-			ctx.ui.notify(
-				`Cannot import docs into a ${latest.status} goal. Run /goal resume first, or /goal clear --yes before creating a new goal from docs.`,
-				"error",
-			);
-			return;
-		}
+		const latest = loadImportTarget(ctx);
 		if (current?.goalId !== latest?.goalId) {
 			ctx.ui.notify("Goal changed before saving. Re-run /goal import for the current goal.", "error");
 			return;
 		}
-		const next = latest
-			? saveGoalState(
-					pi,
-					{
-						action: "import-docs",
-						goalId: latest.goalId,
-						now: Date.now(),
-						sourceDocs: imported.sourceDocs,
-						constraints: imported.constraints.length > 0 ? imported.constraints : undefined,
-						acceptanceCriteria:
-							imported.acceptanceCriteria.length > 0 ? imported.acceptanceCriteria : undefined,
-						reason: `Imported docs: ${imported.sourceDocs.map((doc) => doc.path).join(", ")}`,
-					},
-					latest,
-				)
-			: saveGoalState(
-					pi,
-					{
-						action: "create",
-						goalId: crypto.randomUUID(),
-						objective: imported.objective,
-						now: Date.now(),
-						owner: "user",
-						sourceDocs: imported.sourceDocs,
-						constraints: imported.constraints,
-						acceptanceCriteria: imported.acceptanceCriteria,
-						reason: `Created from import: ${imported.sourceDocs.map((doc) => doc.path).join(", ")}`,
-					},
-					null,
-				);
-		updateGoalUi(ctx, next);
+		const event: GoalStateEvent = latest
+			? {
+					action: "import-docs",
+					goalId: latest.goalId,
+					now: Date.now(),
+					sourceDocs,
+					constraints: constraints.length ? constraints : undefined,
+					acceptanceCriteria: acceptanceCriteria.length ? acceptanceCriteria : undefined,
+					reason: `Imported docs: ${paths}`,
+				}
+			: {
+					action: "create",
+					goalId: crypto.randomUUID(),
+					objective,
+					now: Date.now(),
+					owner: "user",
+					sourceDocs,
+					constraints,
+					acceptanceCriteria,
+					reason: `Created from import: ${paths}`,
+				};
+		const next = saveGoalState(pi, event, latest);
+		applyGoalUi(ctx, next);
 		ctx.ui.notify(latest ? "Goal docs imported." : "Goal created from import.", "info");
 		if (next) await offerGoalStartHandoff(pi, ctx, next.goalId, parsed.start);
 	} catch (error) {
@@ -402,7 +390,7 @@ export function saveReviewedGoal(
 		},
 		latest,
 	);
-	updateGoalUi(ctx, next);
+	applyGoalUi(ctx, next);
 	return next;
 }
 
@@ -531,7 +519,7 @@ async function editGoal(pi: ExtensionAPI, ctx: GoalCommandContext, current: Goal
 		},
 		latest,
 	);
-	updateGoalUi(ctx, next);
+	applyGoalUi(ctx, next);
 	ctx.ui.notify("Goal updated.", "info");
 }
 
@@ -560,7 +548,7 @@ function mutateExistingGoal(
 		return null;
 	}
 	const next = saveGoalState(pi, { action, goalId: latest.goalId, now: Date.now() }, latest);
-	updateGoalUi(ctx, next);
+	applyGoalUi(ctx, next);
 	ctx.ui.notify(message, "info");
 	return next;
 }
@@ -603,17 +591,9 @@ async function confirmThenMutate(
 		ctx.ui.notify("Only active goals can be completed.", "error");
 		return;
 	}
-	const next = saveGoalState(
-		pi,
-		{ action, goalId: latest.goalId, now: Date.now() } as GoalStateEvent,
-		latest,
-	);
-	updateGoalUi(ctx, next);
+	const next = saveGoalState(pi, { action, goalId: latest.goalId, now: Date.now() }, latest);
+	applyGoalUi(ctx, next);
 	ctx.ui.notify(message, "info");
-}
-
-function updateGoalUi(ctx: GoalWorkflowContext, goal: GoalState | null): void {
-	applyGoalUi(ctx, goal);
 }
 
 export async function reviewGoalProposal(
