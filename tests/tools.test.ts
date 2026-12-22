@@ -600,6 +600,10 @@ describe("goal tool renderers", () => {
 		expect(formatUpdateGoalProgressToolCall({ blocked: ["live TUI unavailable"] })).toBe(
 			"Update goal progress\nBlocked: live TUI unavailable",
 		);
+		expect(formatUpdateGoalProgressToolCall({ done: ["Read plan"], blocked: ["Need API spec"] })).toBe(
+			"Update goal progress\nDone: Read plan\nBlocked: Need API spec",
+		);
+		expect(formatUpdateGoalProgressToolCall({ blocked: [] })).toContain("Blockers cleared");
 		expect(formatUpdateGoalProgressToolCall({})).toBe("Update goal progress");
 	});
 

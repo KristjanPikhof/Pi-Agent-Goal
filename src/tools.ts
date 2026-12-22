@@ -527,16 +527,17 @@ function goalToolTitle(toolName: string): string {
 	}
 }
 
-function formatGoalProgressCallBody(input?: Partial<UpdateGoalProgressToolInput>): string | undefined {
-	const summary = input?.summary?.trim();
-	if (summary) return summary;
-	const current = input?.current?.trim();
-	if (current) return current;
+function formatGoalProgressCallBody(input?: Partial<UpdateGoalProgressToolInput>): string {
+	const lines = [];
+	const summary = input?.summary?.trim() || input?.current?.trim();
 	const done = normalizeStringList(input?.done);
-	if (done.length > 0) return `Done: ${done.join("; ")}`;
-	const blocked = normalizeStringList(input?.blocked);
-	if (blocked.length > 0) return `Blocked: ${blocked.join("; ")}`;
-	return undefined;
+	if (summary) lines.push(summary);
+	else if (done.length) lines.push(`Done: ${done.join("; ")}`);
+	if (input?.blocked) {
+		const blocked = normalizeStringList(input.blocked);
+		lines.push(blocked.length ? `Blocked: ${blocked.join("; ")}` : "Blockers cleared");
+	}
+	return lines.join("\n");
 }
 
 function cancelledDraft(
