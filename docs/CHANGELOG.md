@@ -1,5 +1,10 @@
 # Changelog
 
+## [2026.12.23]
+
+- Rewrite the root README as a short quick-start and guide index.
+- Split documentation into task-based guides for setup, workflows, goal reference, troubleshooting, and maintaining.
+
 ## [2026.12.22]
 
 - Use Pi 1.11.0 and Node.js 22.19.0 or later. Pi supplies the coding agent, TUI and TypeBox.

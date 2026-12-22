@@ -4,7 +4,7 @@ Run checks from a repository checkout with Node.js `>=22.19.0` and npm (`npm ci`
 
 ## Compatibility baseline
 
-- **Package version:** `2026.12.22` (see [CHANGELOG.md](./CHANGELOG.md))
+- **Package version:** `2026.12.23` (see [CHANGELOG.md](./CHANGELOG.md))
 - **Node.js:** `>=22.19.0`
 - **Tested Pi host:** upstream Pi `1.11.0` (other host versions are unverified)
 
