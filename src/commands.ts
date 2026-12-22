@@ -174,42 +174,40 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 
 	const tokens = trimmed.split(/\s+/);
 	const kind = CONTROL_COMMANDS.find((command) => command === tokens[0]);
-	if (kind === "import") return parseImportCommand(trimmed.slice(kind.length));
+	if (kind === "import") return parseGoalArgument(trimmed.slice(kind.length), "import");
+	if (!kind) return parseGoalArgument(trimmed, "create");
 	const flags = new Set(tokens);
 	if (kind === "start") flags.add("--start");
-	if (kind) return { kind, ...commandFlags(flags) };
-
-	const objective = tokens
-		.filter((token) => !RECOGNIZED_FLAGS.has(token))
-		.join(" ")
-		.trim();
-	return { kind: "create", objective, ...commandFlags(flags) };
+	return { kind, ...commandFlags(flags) };
 }
 
-function parseImportCommand(args: string): ParsedGoalCommand {
+function parseGoalArgument(args: string, kind: "create" | "import"): ParsedGoalCommand {
 	const flags = new Set<string>();
-	let path = "";
+	let text = "";
 	for (let offset = 0; offset < args.length; ) {
 		let start = offset;
 		while (start < args.length && /\s/.test(args[start])) start++;
-		const token = readImportToken(args, start);
+		const token = readGoalToken(args, start, kind);
 		if (!token) return { kind: "import", path: "", ...commandFlags(new Set()) };
 
 		// Only the entire unquoted token can grant approval or request a start.
 		const raw = args.slice(start, token.end);
 		if (RECOGNIZED_FLAGS.has(raw)) flags.add(raw);
-		else path += (path ? args.slice(offset, start) : "") + token.value;
+		else text += (text ? args.slice(offset, start) : "") + (kind === "import" ? token.value : raw);
 		offset = token.end;
 	}
-	return { kind: "import", path, ...commandFlags(flags) };
+	return kind === "import"
+		? { kind, path: text, ...commandFlags(flags) }
+		: { kind, objective: text, ...commandFlags(flags) };
 }
 
-function readImportToken(args: string, start: number) {
+function readGoalToken(args: string, start: number, kind: "create" | "import") {
 	let value = "";
 	let end = start;
 	while (end < args.length && !/\s/.test(args[end])) {
 		const char = args[end++];
-		if (char !== '"' && char !== "'") {
+		// In prose, quotes inside words (don't, 12") are literal. Import paths allow quoted fragments.
+		if ((char !== '"' && char !== "'") || (kind === "create" && end !== start + 1)) {
 			value += char;
 			continue;
 		}
@@ -220,7 +218,7 @@ function readImportToken(args: string, start: number) {
 			continue;
 		}
 		// Preserve a lone apostrophe inside a word such as team's.
-		if (char === "'" && value && /\w/.test(args[end] ?? "")) value += char;
+		if (kind === "create" || (char === "'" && value && /\w/.test(args[end] ?? ""))) value += char;
 		else return undefined;
 	}
 	return { value, end };

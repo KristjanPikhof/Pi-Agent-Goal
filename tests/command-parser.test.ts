@@ -76,6 +76,30 @@ function seedGoal(
 }
 
 describe("parseGoalCommand", () => {
+	it("keeps literal paths and line breaks in the request sent for drafting", async () => {
+		const { pi, ctx } = createHarness();
+		const request = "Compare plan  one.md and plan\u202f1.md.\nList gaps only.";
+		await handleGoalCommand(pi, `--replace ${request} --start`, ctx);
+		expect(pi.sendUserMessage).toHaveBeenCalledWith(
+			expect.stringContaining(`<goal_request>\n${request}\n</goal_request>`),
+		);
+	});
+
+	it("keeps quoted examples in the objective and reads flags outside them", () => {
+		const objective = `Don't edit "docs/plan  --start notes.md" or 'team --yes notes.md'.`;
+		expect(parseGoalCommand(`${objective} --replace`)).toEqual({
+			kind: "create",
+			objective,
+			confirmed: false,
+			replace: true,
+			start: false,
+		});
+		expect(parseGoalCommand('Review 12" displays --start')).toMatchObject({
+			objective: 'Review 12" displays',
+			start: true,
+		});
+	});
+
 	it("parses show, status, control commands, import, flags, and objectives", () => {
 		expect(parseGoalCommand("   ")).toMatchObject({ kind: "show" });
 		expect(parseGoalCommand("status")).toMatchObject({ kind: "status" });
