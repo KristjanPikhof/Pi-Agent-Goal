@@ -30,8 +30,8 @@ Status key:
 | `propose_goal_draft` validates objective and at least one acceptance criterion before review.                           | Automated                                      |
 | Interactive review uses public Pi `select`, `editor`, and `confirm` APIs.                                               | Automated by harness, live TUI is manual smoke |
 | Start saves and starts, Edit opens a prefilled markdown draft, and Cancel saves nothing.                                | Automated by harness, live TUI is manual smoke |
-| Plain requests keep internal whitespace and quoted examples. Separate, unquoted flags are removed. | Automated |
-| Review edits can add, remove or replace source paths. An invalid edit keeps the text available for correction. | Automated, live TUI is manual smoke |
+| Plain requests keep internal whitespace and quoted examples. Separate, unquoted flags are removed.                      | Automated                                      |
+| Review edits can add, remove or replace source paths. An invalid edit keeps the text available for correction.          | Automated, live TUI is manual smoke            |
 | Replacing an existing goal requires confirmation or `--replace` where appropriate.                                      | Automated                                      |
 | `/goal start` queues one explicit handoff for the current active goal.                                                  | Automated                                      |
 | Start in draft review saves the goal and schedules a fresh run with the accepted objective.                             | SDK test                                       |
@@ -57,7 +57,7 @@ Status key:
 | Imported state stores source paths and compact briefs, not repeated full document text.                                                     | Automated |
 | Import creates a goal when none exists.                                                                                                     | Automated |
 | Import merges and dedupes source docs, constraints, and criteria into an existing active goal without rewriting the objective.              | Automated |
-| Import previews the retained or new objective, up to three criteria and constraints each, remaining counts and any immediate start. | Automated |
+| Import previews the retained or new objective, up to three criteria and constraints each, remaining counts and any immediate start.         | Automated |
 | Non-interactive import requires `--yes`.                                                                                                    | Automated |
 | Import rejects paused or complete goals without mutation and tells the user to resume, clear, or replace first.                             | Automated |
 | Missing, unreadable, binary, oversized, unsupported, out-of-workspace, and symlink-escaped paths return clear errors after realpath checks. | Automated |
@@ -72,9 +72,9 @@ Status key:
 | `propose_goal_draft` is the review-only path for agent-drafted `/goal` proposals.                                                                 | Automated                     |
 | `propose_goal_draft` saves only after Start.                                                                                                      | Automated                     |
 | `propose_goal_draft` returns `review_ui_unavailable` and saves nothing when review UI is missing.                                                 | Automated                     |
-| Drafting blocks all tools except the first proposal, including file writes before and after Start or Cancel in one batch. | SDK test |
-| `complete_goal` requires an active goal, nonblank evidence and no saved blockers. The assistant can then report the result. | Automated, SDK and CLI tests |
-| Progress updates replace supplied lists and preserve omitted fields. The tool display shows blockers even with a summary. | Automated |
+| Drafting blocks all tools except the first proposal, including file writes before and after Start or Cancel in one batch.                         | SDK test                      |
+| `complete_goal` requires an active goal, nonblank evidence and no saved blockers. The assistant can then report the result.                       | Automated, SDK and CLI tests  |
+| Progress updates replace supplied lists and preserve omitted fields. The tool display shows blockers even with a summary.                         | Automated                     |
 | `complete_goal` and `update_goal_progress` reject paused goals.                                                                                   | Automated                     |
 | The model cannot silently rewrite objective, source docs, constraints, or acceptance criteria.                                                    | Automated by schema and tests |
 | Tool results include enough details for state reconstruction and UI rendering.                                                                    | Automated                     |
@@ -123,7 +123,7 @@ Status key:
 | `/goal start` and `--start` do not enable background work.                                                                                                               | Source review |
 | Continuation finalizes and schedules on `agent_settled`, not `agent_end`, after retries and queued continuations settle.                                                 | Automated     |
 | Aborts, terminal errors, declined replacement and cancelled reviews prevent automatic work.                                                                              | SDK test      |
-| Saved blockers stop automatic work. Clearing them with `blocked: []` allows continuation when other checks pass. | SDK test |
+| Saved blockers stop automatic work. Clearing them with `blocked: []` allows continuation when other checks pass.                                                         | SDK test      |
 | Runtime continuation only runs when the goal is active, Pi is idle, and no pending user messages exist.                                                                  | Automated     |
 | Continuation re-checks `goalId` before queuing and before starting work.                                                                                                 | Automated     |
 | Continuation stops on no progress, completion, pause, clear, user interrupt, replacement, duplicate queue, pending messages, busy state, disabled flag, or max-turn cap. | Automated     |
@@ -220,6 +220,20 @@ Checked on 2026-12-22 with upstream Pi 1.11.0, Node.js 26.13.1 and the local ext
 | `/reload`, `/tree`, `/fork` and `/resume`                                  | Reload restored the widget. Tree navigation returned to `Check reviewed criteria` with one criterion and no imported sources. Forking at the later prompt restored `Verify imported branch`, two criteria and the progress item. Resuming the parent restored its edited criterion.                   |
 | `--goal-continuation --goal-continuation-max-turns 3`                      | After a progress update, the session recorded `queued`, `started`, then `stopped` with `no-progress` on turn 1. Cancelling a replacement left the imported goal intact.                                                                                                                               |
 | Non-interactive commands                                                   | `-p` returned a start reply for the approved import and for `-c -p "/goal resume --start"` on the paused parent. JSON output for `/goal Draft only --start` showed `review_ui_unavailable` and no saved goal.                                                                                         |
+
+Additional checks for draft review, blocking and completion in the same terminal setup:
+
+- An invalid edit reopened with the text intact. Adding `plan  one.md` to the proposed `second.md` produced one start with exactly those two references. A separate request kept both spaces and treated `--start` inside a quoted filename as text.
+- `/goal import "plan  one.md" --start` showed the criterion, constraint and immediate start. Importing `second.md` kept the first objective. After `/compact`, one goal section contained both documents, both criteria and the saved progress.
+- The saved blocker `Need the API spec` prevented automatic work and `complete_goal`. Clearing it allowed one automatic turn, which stopped with `no-progress`. Completing with evidence then printed `Missing endpoint: /reset. No files changed.`
+
+## Prompt comparison
+
+On 2026-12-22, a local experiment compared the original prompts at `7fbdc63`, a minimal instruction and variants with separate drafting and work instructions. Apple's on-device Foundation Models generated structured drafts and suggested next actions with greedy sampling. Each case used a fresh session. The Pi checks above used scripted replies and tested what happens when the agent calls a tool.
+
+On the same ten requests, the original prompt invented paths in five drafts. The selected prompt invented none but omitted named files in two. It also suggested an unrequested one-second target and an unrelated review criterion. This is why the user can edit every draft field before approval.
+
+In three blocked scenarios, the shorter continuation prompt led the model to ask for help without mentioning a progress update. With `update_goal_progress` and `complete_goal` named in the final prompt, it suggested recording the blocker in all three. In a completed review it still suggested listing findings without explicitly choosing `complete_goal`. These examples do not predict how often a hosted model will use a tool correctly.
 
 ## Definition of done
 
