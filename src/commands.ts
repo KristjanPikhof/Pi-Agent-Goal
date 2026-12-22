@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GoalDraftProposal } from "./goal-prep.js";
 import { importGoalSources, parseEditableGoalDraft, renderEditableGoalDraft } from "./import.js";
 import { renderGoalAgentDraftingPrompt, renderGoalStartPrompt } from "./prompts.js";
@@ -37,6 +37,8 @@ export interface ParsedGoalCommand {
 
 export interface GoalWorkflowContext {
 	hasUI: boolean;
+	mode?: ExtensionContext["mode"];
+	waitForIdle?(): Promise<void>;
 	sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
 	ui: {
 		notify(message: string, level?: "info" | "warning" | "error"): void;
@@ -54,6 +56,7 @@ interface GoalCommandContext extends GoalWorkflowContext {
 }
 
 export interface GoalStartAPI {
+	on?: ExtensionAPI["on"];
 	sendUserMessage(
 		message: string,
 		options?: { deliverAs?: "followUp" | "steer"; expandPromptTemplates?: boolean },
@@ -315,7 +318,9 @@ async function createOrReplaceGoal(
 
 	// Suppress the old goal even if the model never calls the review tool.
 	onDraft?.();
-	pi.sendUserMessage(
+	await sendGoalPrompt(
+		pi,
+		ctx,
 		renderGoalAgentDraftingPrompt(objective, {
 			start: parsed.start,
 			replacingExistingGoal: action === "replace",
@@ -430,12 +435,41 @@ export async function startActiveGoal(
 		return false;
 	}
 
-	api.sendUserMessage(renderGoalStartPrompt(latest), {
+	await sendGoalPrompt(api, ctx, renderGoalStartPrompt(latest), {
 		deliverAs: "followUp",
 		expandPromptTemplates: false,
 	});
 	ctx.ui.notify("Goal start queued.", "info");
 	return true;
+}
+
+async function sendGoalPrompt(
+	api: Partial<GoalStartAPI>,
+	ctx: GoalWorkflowContext,
+	...args: Parameters<GoalStartAPI["sendUserMessage"]>
+): Promise<void> {
+	const on = api.on;
+	if ((ctx.mode !== "print" && ctx.mode !== "json") || !ctx.waitForIdle || !on) {
+		api.sendUserMessage?.(...args);
+		return;
+	}
+
+	// Print and JSON hosts exit when the command returns. sendUserMessage returns
+	// before Pi finishes input and auth checks, while waitForIdle still sees idle.
+	let off: (() => void) | undefined;
+	let timeout: NodeJS.Timeout | undefined;
+	try {
+		await new Promise<void>((resolve) => {
+			off = on("before_agent_start", () => resolve());
+			// An intercepted input or failed auth check may never start a run.
+			timeout = setTimeout(resolve, 10_000);
+			api.sendUserMessage?.(...args);
+		});
+	} finally {
+		clearTimeout(timeout);
+		off?.();
+	}
+	await ctx.waitForIdle();
 }
 
 async function editGoal(pi: ExtensionAPI, ctx: GoalCommandContext, current: GoalState | null): Promise<void> {
