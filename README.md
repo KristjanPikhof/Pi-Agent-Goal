@@ -21,6 +21,10 @@ Pi asks the agent to draft an objective, source paths, and acceptance criteria. 
 
 Once saved, a compact widget tracks the active goal and `/goal status` shows full progress, criteria, and blockers. If no review opens, check [troubleshooting](./docs/troubleshooting.md).
 
+<p align="center">
+  <img height="900" alt="Pi plugin /goal by Kristjan Pikhof" src="https://github.com/user-attachments/assets/ff9512e7-f8a8-4c11-acb5-8406e5c443be" />
+</p>
+
 ## Import docs and control when work runs
 
 To pull requirements from a PRD or docs folder, run `/goal import docs/prd.md`. Imports are read-only and restricted to the current workspace. Importing into an existing active goal merges source docs, constraints, and criteria without rewriting the objective.
