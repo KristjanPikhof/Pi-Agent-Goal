@@ -189,8 +189,14 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			return executeProposeGoalDraft(params, ctx, pi, onDraftReview, signal);
 		},
-		renderCall: (args, theme) =>
-			new Text(formatProposeGoalDraftToolCall(args as ProposeGoalDraftToolInput, theme), 0, 0),
+		renderCall: (args, theme, context) => {
+			// After review the result reflects the user's edits. Expand to see the original proposal.
+			if (!context.isPartial && !context.expanded) return new Text("");
+			if (context.isPartial && !context.argsComplete && !context.executionStarted) {
+				return new Text(styleTheme(theme, "muted", "Drafting goal…"), 0, 0);
+			}
+			return new Text(formatProposeGoalDraftToolCall(args, theme), 0, 0);
+		},
 		renderResult: (result, _options, theme) =>
 			new Text(formatGoalToolResult(result as GoalToolResult, theme), 0, 0),
 	});
@@ -451,14 +457,16 @@ export function formatGoalToolCall(toolName: string, body?: string, theme?: Goal
 }
 
 export function formatProposeGoalDraftToolCall(input: ProposeGoalDraftToolInput, theme?: GoalTheme): string {
-	const lines = [`Objective: ${input.objective}`];
+	const heading = (text: string) => styleTheme(theme, "toolTitle", text, { bold: true });
+	const body = (text: string) => styleTheme(theme, "toolOutput", text);
+	const lines = [heading("Proposed goal"), body(input.objective?.trim() ?? "")];
 	const criteria = normalizeStringList(input.acceptanceCriteria);
 	if (criteria.length > 0) {
-		lines.push("Acceptance criteria:", ...criteria.map((item) => `- ${item}`));
+		lines.push("", heading("Acceptance criteria"), ...criteria.map((item, i) => body(`${i + 1}. ${item}`)));
 	}
 	const paths = normalizeStringList(input.sourcePaths);
-	if (paths.length) lines.push(`Source paths: ${paths.join(", ")}`);
-	return formatGoalToolCall("propose_goal_draft", lines.join("\n"), theme);
+	if (paths.length) lines.push("", heading("Source paths"), ...paths.map((path) => body(`- ${path}`)));
+	return lines.join("\n");
 }
 
 export function formatUpdateGoalProgressToolCall(
