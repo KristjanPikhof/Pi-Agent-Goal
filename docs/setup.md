@@ -99,6 +99,8 @@ npm ci
 pi --no-extensions -e ./extensions/index.ts
 ```
 
+Pi 1.11.0 pins `semver` 7.8.5. This checkout overrides it to 7.8.6 for development to address an npm advisory. The override applies only when installing this repository as the root project. Installing the extension leaves your Pi installation unchanged.
+
 To link the checkout globally:
 
 ```bash

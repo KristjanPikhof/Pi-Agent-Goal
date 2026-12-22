@@ -91,6 +91,9 @@
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
+	"overrides": {
+		"semver@7.8.5": "7.8.6"
+	},
 	"allowScripts": {
 		"protobufjs@7.6.6": false,
 		"fsevents@2.3.3": true
