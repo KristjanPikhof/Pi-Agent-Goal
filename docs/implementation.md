@@ -113,7 +113,7 @@ Tool policy denials return soft refusals with `details.status: "refused"` and a 
 
 ## System context and compaction
 
-Active goals populate Pi's transcript-backed `goal` system-prompt section before an agent turn. The section contains escaped goal data and explicit user-data boundaries. Paused, complete, or cleared goals do not populate it.
+The runtime adds the `goal` system-prompt section for active goals. It skips paused, complete and cleared goals. During a replacement draft, the command supplies the previous objective as reference and suppresses both its active instructions and automatic continuation, even if the model replies in prose.
 
 The runtime still removes legacy `goal-context` messages from resumed sessions so old hidden entries cannot duplicate or override the current system section.
 
@@ -124,6 +124,8 @@ Pi handles compaction, including previous summaries, conversation history and cu
 `/goal start` and `--start` queue one explicit follow-up prompt for the current active `goalId`. They do not enable recurring idle work and do not bypass paused or complete states.
 
 When a user chooses Start, `propose_goal_draft` saves the proposal and records its ID for the end of the run. Sending work from inside the tool would reuse the drafting prompt. The runtime starts a fresh run only if the saved ID is still active, Pi is idle and no input is waiting. A review takes priority over automatic continuation, including when the user declines it.
+
+In print and JSON modes, Pi can exit as soon as the command returns. `sendUserMessage` returns while Pi still checks input and authentication. The command listens for `before_agent_start` before waiting for idle. If no run starts, it stops waiting for that event after ten seconds. An active run can take as long as it needs.
 
 Automatic continuation is disabled by default. Enable it with:
 
@@ -196,7 +198,7 @@ Intentional gaps: no Codex app-server RPC compatibility, no SQLite table, no exa
 
 Canonical release commands live in [`acceptance-criteria.md`](acceptance-criteria.md#validation-commands).
 
-Live TUI smoke is still manual and release-blocking for `/compact`, `/reload`, `/resume`, `/tree`, `/fork`, and the visible active-goal widget. Automated tests cover hooks and reconstruction behavior, not the live terminal.
+Each release also requires [terminal checks](acceptance-criteria.md#manual-session-lifecycle-smoke-checklist) for compaction, session navigation and the visible widget.
 
 ## Troubleshooting
 

@@ -34,7 +34,7 @@ Use these docs when you need more detail:
 
 ## Verification
 
-Use the canonical validation list in [`acceptance-criteria.md`](acceptance-criteria.md#validation-commands). Live TUI lifecycle smoke is still manual and release-blocking; use the checklist in [`acceptance-criteria.md`](acceptance-criteria.md#manual-session-lifecycle-smoke-checklist).
+Run the [validation commands](acceptance-criteria.md#validation-commands) and the [terminal checklist](acceptance-criteria.md#manual-session-lifecycle-smoke-checklist) for each release. See the [recorded results](acceptance-criteria.md#terminal-results-for-20261222) for Pi 1.11.0.
 
 ## Future work
 

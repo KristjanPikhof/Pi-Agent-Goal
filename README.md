@@ -106,7 +106,7 @@ Expected denials, such as no active goal or missing authorization, return `detai
 
 Canonical state is stored as Pi session custom entries of type `goal-state`. The extension reconstructs state from `ctx.sessionManager.getBranch()`, so forks, `/tree`, reload, and resume follow the selected branch instead of a global latest value.
 
-Pi summarizes the conversation during compaction. At the start of each run, the extension builds one `goal` system-prompt section from the active branch. It includes the objective, criteria, constraints, source briefs and progress. The extension filters legacy hidden `goal-context` messages on resume.
+Pi summarizes the conversation during compaction. For work on an active goal, the extension builds one `goal` system-prompt section from the selected branch. It includes the objective, criteria, constraints, source briefs and progress. Replacement drafts use the old objective only for reference. The extension filters legacy hidden `goal-context` messages on resume.
 
 `/goal start` and `--start` queue one explicit handoff. They do not enable background work.
 
@@ -129,7 +129,7 @@ These gaps are intentional for this Pi-native release:
 - no general model `update_goal` tool,
 - no automated proof of live TUI lifecycle behavior.
 
-Live TUI smoke for `/compact`, `/reload`, `/resume`, `/tree`, `/fork`, and the visible active-goal widget remains manual and release-blocking. Record evidence before release, or mark the release blocked. Automated tests cover the underlying hooks and reconstruction behavior, not the live terminal.
+Each release requires a [live terminal check](docs/acceptance-criteria.md#manual-session-lifecycle-smoke-checklist). See the [Pi 1.11.0 observations](docs/acceptance-criteria.md#terminal-results-for-20261222) for this version.
 
 ## Troubleshooting
 

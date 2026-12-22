@@ -5,7 +5,7 @@ This checklist records release status for the Pi `/goal` extension.
 Status key:
 
 - **Automated**: covered by unit or integration-style tests.
-- **Manual smoke**: harness coverage exists, but a real Pi TUI check is still required.
+- **Manual smoke**: verify in the Pi terminal for each release. See [recorded results](#terminal-results-for-20261222).
 - **Future work**: intentionally not implemented in this rollout.
 
 ## Release baseline and packaging
@@ -98,7 +98,7 @@ Status key:
 
 | Criterion                                                                                                   | Status                                                       |
 | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Active goals populate a short `goal` system section before turns.                                           | Automated                                                    |
+| Work on an active goal gets one `goal` section. A replacement draft omits the previous goal's instructions. | SDK test                                                     |
 | Paused, complete, or cleared goals do not populate active-goal system context.                              | Automated                                                    |
 | System context includes objective, criteria, escaped constraints, source briefs, progress and safety rules. | Automated                                                    |
 | All legacy hidden goal messages are filtered, including snapshots with the current ID.                      | SDK test                                                     |
@@ -142,7 +142,7 @@ npm run smoke:pi
 npm run smoke:package
 ```
 
-`npm run smoke:package` installs the baseline versions from the development dependencies. See [setup](setup.md#package-policy) for overrides.
+`npm run smoke:pi` uses Pi's offline provider and a temporary workspace. It checks the actual reply to an approved import in print mode, then checks the exact sequence of start and continuation replies in JSON mode. `npm run smoke:package` installs the baseline versions from the development dependencies. See [setup](setup.md#package-policy) for overrides.
 
 Each release requires a real terminal check for `/reload`, `/resume`, `/tree`, `/fork`, `/compact` and the visible widget. Record evidence separately from automated tests.
 
@@ -202,6 +202,20 @@ Before release, run these checks in a real TUI session and record command sequen
     npm run smoke:package
     npm run test:coverage
     ```
+
+## Terminal results for 2026.12.22
+
+Checked on 2026-12-22 with upstream Pi 1.11.0, Node.js 26.13.1 and the local extension on macOS. Pi ran in a 126 × 46 tmux terminal with isolated settings and session files. A temporary extension registered Pi's `fauxProvider` to supply scripted replies and log each request's active goal section. These checks cover Pi's real UI and session handling. They do not measure a hosted model's drafting or summary quality.
+
+| Check                                                                      | Observation                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/goal`, Cancel, Edit, Start                                               | Help appeared without a model call. Cancel saved nothing. After Edit, the review showed `Verify in terminal including edited content`. Start sent one request with that criterion. The widget showed `Goal · Active · AC: 1 · Check reviewed criteria`.                                               |
+| `/goal start`, pause, resume, complete and clear                           | Explicit Start and `/goal resume --start` each produced one start. The widget disappeared on pause, returned on resume and disappeared on completion. Clear removed the goal.                                                                                                                         |
+| `/goal import "plan  one.md"`, then `/goal import second.md --yes --start` | The confirmation preserved both spaces. Declining the first start left the goal active. The second import kept `Verify imported branch` and merged both criteria and constraints. The request contained `Preserve &lt;literal&gt; values`.                                                            |
+| Progress, `/compact` and automatic compaction                              | The progress tool set `Checking branch state`. Pi reported `Compacted from 5,372 tokens` after `/compact` and `Compacted from 5,911 tokens` after a long reply in an 8k context window. Status retained both source briefs and progress. The next request after each compaction had one goal section. |
+| `/reload`, `/tree`, `/fork` and `/resume`                                  | Reload restored the widget. Tree navigation returned to `Check reviewed criteria` with one criterion and no imported sources. Forking at the later prompt restored `Verify imported branch`, two criteria and the progress item. Resuming the parent restored its edited criterion.                   |
+| `--goal-continuation --goal-continuation-max-turns 3`                      | After a progress update, the session recorded `queued`, `started`, then `stopped` with `no-progress` on turn 1. Cancelling a replacement left the imported goal intact.                                                                                                                               |
+| Non-interactive commands                                                   | `-p` returned a start reply for the approved import and for `-c -p "/goal resume --start"` on the paused parent. JSON output for `/goal Draft only --start` showed `review_ui_unavailable` and no saved goal.                                                                                         |
 
 ## Definition of done
 
