@@ -90,6 +90,12 @@ describe("goal UI renderers", () => {
 		expect(renderGoalWidget(goal({ status: "complete" }))).toBeUndefined();
 	});
 
+	it("shows completed work even when no summary was supplied", () => {
+		const status = renderGoalStatus(goal({ progress: { done: ["Checked"], blocked: [], lastSummary: "" } }));
+		expect(status).toContain("Checked");
+		expect(status).not.toContain("No progress recorded yet.");
+	});
+
 	it("renders readable summaries and expanded status", () => {
 		const summary = renderGoalSummary(goal());
 		expect(summary).toContain("Goal: Ship polished goal UI");
@@ -160,7 +166,8 @@ describe("goal UI renderers", () => {
 
 	it("uses actionable usage and error copy", () => {
 		expect(GOAL_USAGE).toContain("/goal import <path> [--yes]");
-		expect(GOAL_USAGE).toContain("interactive UI can edit before start");
+		expect(GOAL_USAGE).toContain("/goal start");
+		expect(GOAL_USAGE).toContain("/goal resume [--start]");
 		expect(GOAL_USAGE).toContain("review, edit, or cancel the drafted objective and acceptance criteria");
 		expect(GOAL_USAGE).toContain("Non-interactive mode");
 		expect(noGoalMessage("pause")).toContain("Start one with /goal <objective>");

@@ -86,7 +86,7 @@ describe("goal tool schemas and registration", () => {
 		]);
 
 		const { pi, tools } = createHarness();
-		registerGoalTools(pi);
+		registerGoalTools(pi, vi.fn());
 		expect(Object.keys(proposeGoalDraftParams.properties)).toEqual([
 			"objective",
 			"description",
@@ -122,7 +122,7 @@ describe("goal tool schemas and registration", () => {
 		);
 
 		const { pi, tools } = createHarness();
-		registerGoalTools(pi);
+		registerGoalTools(pi, vi.fn());
 		const createGoalGuidance = tools.get("create_goal")?.promptGuidelines?.join("\n") ?? "";
 		expect(createGoalGuidance).toContain("persist an already-approved goal");
 		expect(createGoalGuidance).toContain("Do not use create_goal for agent-drafted /goal proposals");
@@ -145,7 +145,7 @@ describe("goal tool schemas and registration", () => {
 describe("goal tool execution", () => {
 	it("registered execute callbacks dispatch complete and progress tools", async () => {
 		const { pi, ctx, tools } = createHarness();
-		registerGoalTools(pi);
+		registerGoalTools(pi, vi.fn());
 		executeCreateGoal({ objective: "Dispatch callbacks", explicit_request: true }, ctx, pi);
 
 		const progress = await tools
@@ -173,7 +173,10 @@ describe("goal tool execution", () => {
 
 	it("get_goal returns no-goal and current state details including source paths", () => {
 		const { pi, ctx, branch } = createHarness();
-		expect(executeGetGoal(ctx)).toMatchObject({ details: { goal: null } });
+		expect(executeGetGoal(ctx)).toMatchObject({
+			details: { goal: null },
+			structuredContent: { goal: null, sourcePaths: [] },
+		});
 
 		executeCreateGoal(
 			{
@@ -188,6 +191,10 @@ describe("goal tool execution", () => {
 		const result = executeGetGoal(ctx);
 		expect(result.content[0].text).toContain("Goal: Ship tools");
 		expect(result.details).toMatchObject({ sourcePaths: ["docs/prd.md"] });
+		expect(result.structuredContent).toMatchObject({
+			goal: { objective: "Ship tools", status: "active", acceptanceCriteria: ["tools pass"] },
+			sourcePaths: ["docs/prd.md"],
+		});
 		expect(latestGoalEntry(branch).state?.acceptanceCriteria).toEqual(["tools pass"]);
 	});
 
@@ -213,9 +220,9 @@ describe("goal tool execution", () => {
 		expect(latestGoalEntry(branch).state?.objective).toBe("Allowed");
 	});
 
-	it("propose_goal_draft saves and starts only after Start review", async () => {
+	it("propose_goal_draft schedules the saved ID only after Start review", async () => {
 		const { pi, ctx, branch, ui } = createHarness();
-		const sendUserMessage = vi.fn();
+		const onReview = vi.fn();
 		const result = await executeProposeGoalDraft(
 			{
 				objective: " Ship reviewed goal ",
@@ -225,30 +232,26 @@ describe("goal tool execution", () => {
 				commandId: " command-1 ",
 			},
 			ctx,
-			{ ...pi, sendUserMessage },
+			pi,
+			onReview,
 		);
 
-		expect(ui.select).toHaveBeenCalledWith("Review generated goal proposal", ["Start", "Edit", "Cancel"]);
+		expect(ui.select).toHaveBeenCalledWith("Review generated goal proposal", ["Start", "Edit", "Cancel"], {
+			signal: undefined,
+		});
 		expect(latestGoalEntry(branch).action).toBe("create");
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Ship reviewed goal",
 			acceptanceCriteria: ["done", "tests pass"],
 			sourceDocs: [expect.objectContaining({ path: "docs/prd.md" })],
 		});
-		expect(sendUserMessage).toHaveBeenCalledOnce();
-		expect(sendUserMessage).toHaveBeenCalledWith(
-			expect.stringContaining("Start working toward active goal"),
-			{
-				deliverAs: "followUp",
-				expandPromptTemplates: false,
-			},
-		);
+		expect(onReview).toHaveBeenLastCalledWith(latestGoalEntry(branch).state?.goalId);
 		expect(result).toMatchObject({
 			terminate: true,
 			details: {
 				status: "saved",
 				action: "create",
-				started: true,
+				startRequested: true,
 				draftId: "draft-1",
 				commandId: "command-1",
 			},
@@ -257,7 +260,7 @@ describe("goal tool execution", () => {
 
 	it("propose_goal_draft supports Edit review and retries invalid edits", async () => {
 		const { pi, ctx, branch, ui } = createHarness();
-		const sendUserMessage = vi.fn();
+		const onReview = vi.fn();
 		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
 		ui.editor
 			.mockResolvedValueOnce("# Acceptance criteria\n- missing objective")
@@ -266,23 +269,23 @@ describe("goal tool execution", () => {
 		const result = await executeProposeGoalDraft(
 			{ objective: "Initial", acceptanceCriteria: ["initial criterion"] },
 			ctx,
-			{ ...pi, sendUserMessage },
+			pi,
+			onReview,
 		);
 
 		expect(ui.notify).toHaveBeenCalledWith("Goal draft must include a non-empty Objective section.", "error");
 		expect(ui.editor).toHaveBeenCalledTimes(2);
+		expect(ui.select).toHaveBeenLastCalledWith(
+			expect.stringContaining("- edited criterion"),
+			["Start", "Edit", "Cancel"],
+			expect.anything(),
+		);
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Edited goal",
 			acceptanceCriteria: ["edited criterion"],
 		});
-		expect(sendUserMessage).toHaveBeenCalledWith(
-			expect.stringContaining("Start working toward active goal"),
-			{
-				deliverAs: "followUp",
-				expandPromptTemplates: false,
-			},
-		);
-		expect(result.details).toMatchObject({ status: "saved", started: true });
+		expect(onReview).toHaveBeenLastCalledWith(latestGoalEntry(branch).state?.goalId);
+		expect(result.details).toMatchObject({ status: "saved", startRequested: true });
 	});
 
 	it("propose_goal_draft cancellation and no-UI policy do not save", async () => {
@@ -292,6 +295,7 @@ describe("goal tool execution", () => {
 			{ objective: "Cancel me", acceptanceCriteria: ["criterion"] },
 			cancelled.ctx,
 			cancelled.pi,
+			vi.fn(),
 		);
 		expect(cancelled.branch).toHaveLength(0);
 		expect(cancelResult).toMatchObject({
@@ -305,6 +309,7 @@ describe("goal tool execution", () => {
 			{ objective: "No UI", acceptanceCriteria: ["criterion"] },
 			noUiCtx,
 			noUi.pi,
+			vi.fn(),
 		);
 		expect(noUi.branch).toHaveLength(0);
 		expect(noUiResult).toMatchObject({
@@ -320,7 +325,8 @@ describe("goal tool execution", () => {
 		const deniedResult = await executeProposeGoalDraft(
 			{ objective: "Denied replacement", acceptanceCriteria: ["new criterion"] },
 			denied.ctx,
-			{ ...denied.pi, sendUserMessage: vi.fn() },
+			denied.pi,
+			vi.fn(),
 		);
 		expect(denied.branch).toHaveLength(1);
 		expect(latestGoalEntry(denied.branch).state?.objective).toBe("Old goal");
@@ -334,11 +340,13 @@ describe("goal tool execution", () => {
 		const replacement = await executeProposeGoalDraft(
 			{ objective: "New goal", acceptanceCriteria: ["new criterion"] },
 			replace.ctx,
-			{ ...replace.pi, sendUserMessage: vi.fn() },
+			replace.pi,
+			vi.fn(),
 		);
 		expect(replace.ui.confirm).toHaveBeenCalledWith(
 			"Replace current goal?",
 			expect.stringContaining("Old goal"),
+			{ signal: undefined },
 		);
 		expect(latestGoalEntry(replace.branch).action).toBe("replace");
 		expect(latestGoalEntry(replace.branch).state?.objective).toBe("New goal");
@@ -350,10 +358,12 @@ describe("goal tool execution", () => {
 			return "Start";
 		});
 		await expect(
-			executeProposeGoalDraft({ objective: "Stale draft", acceptanceCriteria: ["criterion"] }, stale.ctx, {
-				...stale.pi,
-				sendUserMessage: vi.fn(),
-			}),
+			executeProposeGoalDraft(
+				{ objective: "Stale draft", acceptanceCriteria: ["criterion"] },
+				stale.ctx,
+				stale.pi,
+				vi.fn(),
+			),
 		).rejects.toMatchObject({
 			message: "Goal changed before saving. No goal was saved.",
 			code: "stale_goal",
@@ -364,7 +374,7 @@ describe("goal tool execution", () => {
 	it("propose_goal_draft throws for invalid model-provided draft shape before review", async () => {
 		const { pi, ctx, branch, ui } = createHarness();
 		await expect(
-			executeProposeGoalDraft({ objective: "   ", acceptanceCriteria: [" "] }, ctx, pi),
+			executeProposeGoalDraft({ objective: "   ", acceptanceCriteria: [" "] }, ctx, pi, vi.fn()),
 		).rejects.toMatchObject({ message: "Goal draft objective is required.", code: "invalid_objective" });
 		expect(branch).toHaveLength(0);
 		expect(ui.select).not.toHaveBeenCalled();
@@ -466,7 +476,7 @@ describe("goal tool execution", () => {
 describe("goal tool renderers", () => {
 	it("registered renderers use semantic theme tokens while preserving readable text", () => {
 		const { pi, tools } = createHarness();
-		registerGoalTools(pi);
+		registerGoalTools(pi, vi.fn());
 		const tokens: string[] = [];
 		const theme = {
 			fg: (token: string, text: string) => {
@@ -524,9 +534,10 @@ describe("goal tool renderers", () => {
 			formatProposeGoalDraftToolCall({
 				objective: "Review branch",
 				acceptanceCriteria: ["Review the diff", "Report risks"],
+				sourcePaths: ["plan.md"],
 			}),
 		).toBe(
-			"Propose goal draft\nObjective: Review branch\nAcceptance criteria:\n- Review the diff\n- Report risks",
+			"Propose goal draft\nObjective: Review branch\nAcceptance criteria:\n- Review the diff\n- Report risks\nSource paths: plan.md",
 		);
 		expect(
 			formatUpdateGoalProgressToolCall({
@@ -551,7 +562,7 @@ describe("goal tool renderers", () => {
 
 	it("registered update_goal_progress renderCall includes summary args without legacy prefix", () => {
 		const { pi, tools } = createHarness();
-		registerGoalTools(pi);
+		registerGoalTools(pi, vi.fn());
 
 		const rendered = tools
 			.get("update_goal_progress")
@@ -572,7 +583,7 @@ describe("goal tool renderers", () => {
 
 	it("registered complete_goal renderers show evidence once in the call display", () => {
 		const { pi, tools } = createHarness();
-		registerGoalTools(pi);
+		registerGoalTools(pi, vi.fn());
 
 		const callRendered = tools
 			.get("complete_goal")

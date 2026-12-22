@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GoalDraftProposal } from "./goal-prep.js";
 import { importGoalSources, parseEditableGoalDraft, renderEditableGoalDraft } from "./import.js";
 import { renderGoalAgentDraftingPrompt, renderGoalStartPrompt } from "./prompts.js";
@@ -37,11 +37,13 @@ export interface ParsedGoalCommand {
 
 export interface GoalWorkflowContext {
 	hasUI: boolean;
+	mode?: ExtensionContext["mode"];
+	waitForIdle?(): Promise<void>;
 	sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
 	ui: {
 		notify(message: string, level?: "info" | "warning" | "error"): void;
-		confirm(title: string, message: string): Promise<boolean>;
-		select?(title: string, options: string[]): Promise<string | undefined>;
+		confirm(title: string, message: string, options?: { signal?: AbortSignal }): Promise<boolean>;
+		select?(title: string, options: string[], dialog?: { signal?: AbortSignal }): Promise<string | undefined>;
 		editor(title: string, initialValue: string): Promise<string | undefined>;
 		setStatus(key: string, value: string | undefined): void;
 		setWidget(key: string, value: string[] | undefined): void;
@@ -50,32 +52,26 @@ export interface GoalWorkflowContext {
 
 interface GoalCommandContext extends GoalWorkflowContext {
 	cwd: string;
+	isIdle?(): boolean;
 	waitForIdle(): Promise<void>;
 }
 
 export interface GoalStartAPI {
+	on?: ExtensionAPI["on"];
 	sendUserMessage(
 		message: string,
 		options?: { deliverAs?: "followUp" | "steer"; expandPromptTemplates?: boolean },
 	): unknown;
 }
 
-export interface GoalProposalReviewResult {
-	proposal: GoalDraftProposal;
-	start: boolean;
-}
-
 export interface SaveReviewedGoalOptions {
 	current: GoalState | null;
 	proposal: GoalDraftProposal;
 	action: "create" | "replace";
-	start: boolean;
 	sourceDocs?: GoalSourceDoc[];
-	successMessage?: string;
-	staleMessage?: string;
 }
 
-const CONTROL_COMMANDS = new Set([
+const CONTROL_COMMANDS = [
 	"status",
 	"edit",
 	"pause",
@@ -84,17 +80,17 @@ const CONTROL_COMMANDS = new Set([
 	"clear",
 	"complete",
 	"import",
-]);
+] as const;
 const RECOGNIZED_FLAGS = new Set(["--yes", "-y", "--replace", "--start"]);
 
-export function registerGoalCommand(pi: ExtensionAPI): void {
+export function registerGoalCommand(pi: ExtensionAPI, interruptRun?: () => void): void {
 	pi.registerCommand("goal", {
 		description: "Set or view the goal for a long-running task",
 		getArgumentCompletions: (prefix) => {
-			const items = [...CONTROL_COMMANDS].filter((command) => command.startsWith(prefix));
+			const items = CONTROL_COMMANDS.filter((command) => command.startsWith(prefix));
 			return items.length > 0 ? items.map((value) => ({ value, label: value })) : null;
 		},
-		handler: async (args, ctx) => handleGoalCommand(pi, args, ctx as GoalCommandContext),
+		handler: (args, ctx) => handleGoalCommand(pi, args, ctx, interruptRun),
 	});
 }
 
@@ -102,6 +98,7 @@ export async function handleGoalCommand(
 	pi: ExtensionAPI,
 	args: string,
 	ctx: GoalCommandContext,
+	interruptRun?: () => void,
 ): Promise<void> {
 	const parsed = parseGoalCommand(args);
 
@@ -109,20 +106,22 @@ export async function handleGoalCommand(
 		const current = loadGoalState(ctx);
 		if (!current) {
 			ctx.ui.notify(GOAL_USAGE, "info");
-			updateGoalUi(ctx, null);
+			applyGoalUi(ctx, null);
 			return;
 		}
 		ctx.ui.notify(parsed.kind === "status" ? renderGoalStatus(current) : renderGoalSummary(current), "info");
-		updateGoalUi(ctx, current);
+		applyGoalUi(ctx, current);
 		return;
 	}
 
+	// Pi dispatches slash commands before input hooks and drains automatic work before idle.
+	if (ctx.isIdle?.() === false) interruptRun?.();
+	await ctx.waitForIdle();
 	if (parsed.kind === "import") {
 		await importGoal(pi, ctx, parsed);
 		return;
 	}
 
-	await ctx.waitForIdle();
 	const current = loadGoalState(ctx);
 
 	try {
@@ -169,33 +168,75 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 	if (!trimmed) return { kind: "show", confirmed: false, replace: false, start: false };
 
 	const tokens = trimmed.split(/\s+/);
-	const [first = ""] = tokens;
-	const flags = new Set(tokens.filter((token) => token.startsWith("-")));
-	const confirmed = flags.has("--yes") || flags.has("-y");
-	const replace = flags.has("--replace");
-	const start = flags.has("--start");
-
-	if (first === "status") return { kind: "status", confirmed, replace, start };
-	if (first === "edit") return { kind: "edit", confirmed, replace, start };
-	if (first === "pause") return { kind: "pause", confirmed, replace, start };
-	if (first === "resume") return { kind: "resume", confirmed, replace, start };
-	if (first === "start") return { kind: "start", confirmed, replace, start: true };
-	if (first === "clear") return { kind: "clear", confirmed, replace, start };
-	if (first === "complete") return { kind: "complete", confirmed, replace, start };
-	if (first === "import") {
-		const pathArg = tokens
-			.slice(1)
-			.filter((token) => !token.startsWith("-"))
-			.join(" ")
-			.trim();
-		return { kind: "import", path: pathArg, confirmed, replace, start };
-	}
+	const kind = CONTROL_COMMANDS.find((command) => command === tokens[0]);
+	if (kind === "import") return parseImportCommand(trimmed.slice(kind.length));
+	const flags = new Set(tokens);
+	if (kind === "start") flags.add("--start");
+	if (kind) return { kind, ...commandFlags(flags) };
 
 	const objective = tokens
 		.filter((token) => !RECOGNIZED_FLAGS.has(token))
 		.join(" ")
 		.trim();
-	return { kind: "create", objective, confirmed, replace, start };
+	return { kind: "create", objective, ...commandFlags(flags) };
+}
+
+function parseImportCommand(args: string): ParsedGoalCommand {
+	const flags = new Set<string>();
+	let path = "";
+	for (let offset = 0; offset < args.length; ) {
+		let start = offset;
+		while (start < args.length && /\s/.test(args[start])) start++;
+		const token = readImportToken(args, start);
+		if (!token) return { kind: "import", path: "", ...commandFlags(new Set()) };
+
+		// Only the entire unquoted token can grant approval or request a start.
+		const raw = args.slice(start, token.end);
+		if (RECOGNIZED_FLAGS.has(raw)) flags.add(raw);
+		else path += (path ? args.slice(offset, start) : "") + token.value;
+		offset = token.end;
+	}
+	return { kind: "import", path, ...commandFlags(flags) };
+}
+
+function readImportToken(args: string, start: number) {
+	let value = "";
+	let end = start;
+	while (end < args.length && !/\s/.test(args[end])) {
+		const char = args[end++];
+		if (char !== '"' && char !== "'") {
+			value += char;
+			continue;
+		}
+		const closing = args.indexOf(char, end);
+		if (closing >= 0) {
+			value += args.slice(end, closing);
+			end = closing + 1;
+			continue;
+		}
+		// Preserve a lone apostrophe inside a word such as team's.
+		if (char === "'" && value && /\w/.test(args[end] ?? "")) value += char;
+		else return undefined;
+	}
+	return { value, end };
+}
+
+function commandFlags(flags: Set<string>) {
+	return {
+		confirmed: flags.has("--yes") || flags.has("-y"),
+		replace: flags.has("--replace"),
+		start: flags.has("--start"),
+	};
+}
+
+function loadImportTarget(ctx: GoalCommandContext): GoalState | null {
+	const goal = loadGoalState(ctx);
+	if (goal && goal.status !== "active") {
+		throw new Error(
+			`Cannot import docs into a ${goal.status} goal. Run /goal resume first, or /goal clear --yes before creating a new goal from docs.`,
+		);
+	}
+	return goal;
 }
 
 async function importGoal(
@@ -203,26 +244,11 @@ async function importGoal(
 	ctx: GoalCommandContext,
 	parsed: ParsedGoalCommand,
 ): Promise<void> {
-	await ctx.waitForIdle();
 	try {
-		const current = loadGoalState(ctx);
-		if (current && current.status !== "active") {
-			ctx.ui.notify(
-				`Cannot import docs into a ${current.status} goal. Run /goal resume first, or /goal clear --yes before creating a new goal from docs.`,
-				"error",
-			);
-			return;
-		}
-
+		const current = loadImportTarget(ctx);
 		const imported = await importGoalSources(parsed.path ?? "", { cwd: ctx.cwd });
-		const summary = [
-			`Objective: ${imported.objective}`,
-			`Source docs: ${imported.sourceDocs.map((doc) => doc.path).join(", ")}`,
-			`Acceptance criteria: ${imported.acceptanceCriteria.length}`,
-			`Constraints: ${imported.constraints.length}`,
-			`Risks: ${imported.risks.length}`,
-			`Open questions: ${imported.openQuestions.length}`,
-		].join("\n");
+		const { objective, sourceDocs, acceptanceCriteria, constraints } = imported;
+		const paths = sourceDocs.map((doc) => doc.path).join(", ");
 
 		if (!parsed.confirmed) {
 			if (!ctx.hasUI) {
@@ -232,6 +258,14 @@ async function importGoal(
 				);
 				return;
 			}
+			const summary = [
+				`Objective: ${objective}`,
+				`Source docs: ${paths}`,
+				`Acceptance criteria: ${acceptanceCriteria.length}`,
+				`Constraints: ${constraints.length}`,
+				`Risks: ${imported.risks.length}`,
+				`Open questions: ${imported.openQuestions.length}`,
+			].join("\n");
 			const ok = await ctx.ui.confirm(
 				current ? "Import docs into current goal?" : "Create goal from import?",
 				summary,
@@ -242,49 +276,34 @@ async function importGoal(
 			}
 		}
 
-		const latest = loadGoalState(ctx);
-		if (latest && latest.status !== "active") {
-			ctx.ui.notify(
-				`Cannot import docs into a ${latest.status} goal. Run /goal resume first, or /goal clear --yes before creating a new goal from docs.`,
-				"error",
-			);
-			return;
-		}
+		const latest = loadImportTarget(ctx);
 		if (current?.goalId !== latest?.goalId) {
 			ctx.ui.notify("Goal changed before saving. Re-run /goal import for the current goal.", "error");
 			return;
 		}
-		const next = latest
-			? saveGoalState(
-					pi,
-					{
-						action: "import-docs",
-						goalId: latest.goalId,
-						now: Date.now(),
-						sourceDocs: imported.sourceDocs,
-						constraints: imported.constraints.length > 0 ? imported.constraints : undefined,
-						acceptanceCriteria:
-							imported.acceptanceCriteria.length > 0 ? imported.acceptanceCriteria : undefined,
-						reason: `Imported docs: ${imported.sourceDocs.map((doc) => doc.path).join(", ")}`,
-					},
-					latest,
-				)
-			: saveGoalState(
-					pi,
-					{
-						action: "create",
-						goalId: crypto.randomUUID(),
-						objective: imported.objective,
-						now: Date.now(),
-						owner: "user",
-						sourceDocs: imported.sourceDocs,
-						constraints: imported.constraints,
-						acceptanceCriteria: imported.acceptanceCriteria,
-						reason: `Created from import: ${imported.sourceDocs.map((doc) => doc.path).join(", ")}`,
-					},
-					null,
-				);
-		updateGoalUi(ctx, next);
+		const event: GoalStateEvent = latest
+			? {
+					action: "import-docs",
+					goalId: latest.goalId,
+					now: Date.now(),
+					sourceDocs,
+					constraints: constraints.length ? constraints : undefined,
+					acceptanceCriteria: acceptanceCriteria.length ? acceptanceCriteria : undefined,
+					reason: `Imported docs: ${paths}`,
+				}
+			: {
+					action: "create",
+					goalId: crypto.randomUUID(),
+					objective,
+					now: Date.now(),
+					owner: "user",
+					sourceDocs,
+					constraints,
+					acceptanceCriteria,
+					reason: `Created from import: ${paths}`,
+				};
+		const next = saveGoalState(pi, event, latest);
+		applyGoalUi(ctx, next);
 		ctx.ui.notify(latest ? "Goal docs imported." : "Goal created from import.", "info");
 		if (next) await offerGoalStartHandoff(pi, ctx, next.goalId, parsed.start);
 	} catch (error) {
@@ -306,7 +325,9 @@ async function createOrReplaceGoal(
 		return;
 	}
 
-	pi.sendUserMessage(
+	await sendGoalPrompt(
+		pi,
+		ctx,
 		renderGoalAgentDraftingPrompt(objective, {
 			start: parsed.start,
 			replacingExistingGoal: action === "replace",
@@ -321,6 +342,7 @@ export async function confirmGoalReplacement(
 	current: GoalState | null,
 	replace: boolean,
 	proposedObjective: string,
+	signal?: AbortSignal,
 ): Promise<"create" | "replace" | null> {
 	if (!current) return "create";
 	if (!replace) {
@@ -334,6 +356,7 @@ export async function confirmGoalReplacement(
 		const ok = await ctx.ui.confirm(
 			"Replace current goal?",
 			`Current: ${current.objective}\n\nNew: ${proposedObjective}`,
+			{ signal },
 		);
 		if (!ok) {
 			ctx.ui.notify("Goal replacement cancelled.", "info");
@@ -343,22 +366,21 @@ export async function confirmGoalReplacement(
 	return "replace";
 }
 
-export async function saveReviewedGoalAndOfferStart(
-	api: ExtensionAPI & Partial<GoalStartAPI>,
+export function saveReviewedGoal(
+	api: Pick<ExtensionAPI, "appendEntry">,
 	ctx: GoalWorkflowContext,
 	options: SaveReviewedGoalOptions,
-): Promise<GoalState | null> {
+): GoalState | null {
 	const latest = loadGoalState(ctx);
 	if (options.current?.goalId !== latest?.goalId) {
-		ctx.ui.notify(options.staleMessage ?? "Goal changed before saving. Re-run the command.", "error");
+		ctx.ui.notify("Goal changed before saving. Re-run /goal with your objective.", "error");
 		return null;
 	}
 
-	const action = latest ? "replace" : options.action;
 	const next = saveGoalState(
 		api,
 		{
-			action,
+			action: options.action,
 			goalId: crypto.randomUUID(),
 			objective: validateObjective(options.proposal.objective),
 			sourceDocs: options.sourceDocs,
@@ -368,12 +390,7 @@ export async function saveReviewedGoalAndOfferStart(
 		},
 		latest,
 	);
-	updateGoalUi(ctx, next);
-	ctx.ui.notify(
-		options.successMessage ?? (options.action === "replace" ? "Goal replaced." : "Goal created."),
-		"info",
-	);
-	if (next) await offerGoalStartHandoff(api, ctx, next.goalId, options.start);
+	applyGoalUi(ctx, next);
 	return next;
 }
 
@@ -425,12 +442,41 @@ export async function startActiveGoal(
 		return false;
 	}
 
-	api.sendUserMessage(renderGoalStartPrompt(latest), {
+	await sendGoalPrompt(api, ctx, renderGoalStartPrompt(latest), {
 		deliverAs: "followUp",
 		expandPromptTemplates: false,
 	});
 	ctx.ui.notify("Goal start queued.", "info");
 	return true;
+}
+
+async function sendGoalPrompt(
+	api: Partial<GoalStartAPI>,
+	ctx: GoalWorkflowContext,
+	...args: Parameters<GoalStartAPI["sendUserMessage"]>
+): Promise<void> {
+	const on = api.on;
+	if ((ctx.mode !== "print" && ctx.mode !== "json") || !ctx.waitForIdle || !on) {
+		api.sendUserMessage?.(...args);
+		return;
+	}
+
+	// Print and JSON hosts exit when the command returns. sendUserMessage returns
+	// before Pi finishes input and auth checks, while waitForIdle still sees idle.
+	let off: (() => void) | undefined;
+	let timeout: NodeJS.Timeout | undefined;
+	try {
+		await new Promise<void>((resolve) => {
+			off = on("before_agent_start", () => resolve());
+			// An intercepted input or failed auth check may never start a run.
+			timeout = setTimeout(resolve, 10_000);
+			api.sendUserMessage?.(...args);
+		});
+	} finally {
+		clearTimeout(timeout);
+		off?.();
+	}
+	await ctx.waitForIdle();
 }
 
 async function editGoal(pi: ExtensionAPI, ctx: GoalCommandContext, current: GoalState | null): Promise<void> {
@@ -473,7 +519,7 @@ async function editGoal(pi: ExtensionAPI, ctx: GoalCommandContext, current: Goal
 		},
 		latest,
 	);
-	updateGoalUi(ctx, next);
+	applyGoalUi(ctx, next);
 	ctx.ui.notify("Goal updated.", "info");
 }
 
@@ -502,7 +548,7 @@ function mutateExistingGoal(
 		return null;
 	}
 	const next = saveGoalState(pi, { action, goalId: latest.goalId, now: Date.now() }, latest);
-	updateGoalUi(ctx, next);
+	applyGoalUi(ctx, next);
 	ctx.ui.notify(message, "info");
 	return next;
 }
@@ -545,33 +591,27 @@ async function confirmThenMutate(
 		ctx.ui.notify("Only active goals can be completed.", "error");
 		return;
 	}
-	const next = saveGoalState(
-		pi,
-		{ action, goalId: latest.goalId, now: Date.now() } as GoalStateEvent,
-		latest,
-	);
-	updateGoalUi(ctx, next);
+	const next = saveGoalState(pi, { action, goalId: latest.goalId, now: Date.now() }, latest);
+	applyGoalUi(ctx, next);
 	ctx.ui.notify(message, "info");
-}
-
-function updateGoalUi(ctx: GoalWorkflowContext, goal: GoalState | null): void {
-	applyGoalUi(ctx, goal);
 }
 
 export async function reviewGoalProposal(
 	ctx: GoalWorkflowContext,
 	initialProposal: GoalDraftProposal,
-): Promise<GoalProposalReviewResult | null> {
+	signal?: AbortSignal,
+): Promise<GoalDraftProposal | null> {
 	let proposal = initialProposal;
 
 	while (true) {
-		const choice = await ctx.ui.select?.("Review generated goal proposal", ["Start", "Edit", "Cancel"]);
-		if (choice === "Start") return { proposal, start: true };
-		if (choice === "Cancel" || choice === undefined) {
-			// Product decision for this lane: cancelling review does not persist the unsaved generated proposal.
-			ctx.ui.notify("Goal proposal cancelled; no goal was saved.", "info");
-			return null;
-		}
+		signal?.throwIfAborted();
+		const title =
+			proposal === initialProposal
+				? "Review generated goal proposal"
+				: `Review edited goal proposal\n${renderEditableGoalDraft(proposal)}`;
+		const choice = await ctx.ui.select?.(title, ["Start", "Edit", "Cancel"], { signal });
+		if (choice === "Start") return proposal;
+		if (choice === "Cancel" || choice === undefined) return null;
 		if (choice !== "Edit") continue;
 
 		const edited = await ctx.ui.editor("Edit goal proposal", renderEditableGoalDraft(proposal));

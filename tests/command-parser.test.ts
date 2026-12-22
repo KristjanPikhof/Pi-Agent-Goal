@@ -274,6 +274,7 @@ describe("/goal command lifecycle", () => {
 		expect(ctx.ui.confirm).toHaveBeenCalledWith(
 			"Replace current goal?",
 			expect.stringContaining("New: second"),
+			{ signal: undefined },
 		);
 		expect(latestGoalEntry(branch).state?.objective).toBe("first");
 		expect(pi.sendUserMessage).toHaveBeenCalledWith(expect.stringContaining("second"));

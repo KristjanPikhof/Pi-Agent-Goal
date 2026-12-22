@@ -23,7 +23,13 @@ async function runPackageSmoke() {
 	await mkdir(packDir, { recursive: true });
 
 	const packageJson = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
-	const versionMatrix = getVersionMatrix(packageJson);
+	const { devDependencies } = packageJson;
+	const piVersion =
+		process.env.PI_GOAL_PACKAGE_SMOKE_PI_VERSION ??
+		exactVersion(devDependencies["@earendil-works/pi-coding-agent"]);
+	const piTuiVersion =
+		process.env.PI_GOAL_PACKAGE_SMOKE_PI_TUI_VERSION ??
+		exactVersion(devDependencies["@earendil-works/pi-tui"]);
 	const { stdout } = await execFileAsync("npm", ["pack", "--pack-destination", packDir, "--json"], {
 		cwd: repoRoot,
 		maxBuffer: 1024 * 1024 * 8,
@@ -43,6 +49,7 @@ async function runPackageSmoke() {
 		"src/state.ts",
 		"src/import.ts",
 		"docs/README.md",
+		"docs/CHANGELOG.md",
 		"docs/setup.md",
 		"docs/implementation.md",
 		"docs/acceptance-criteria.md",
@@ -56,13 +63,11 @@ async function runPackageSmoke() {
 	}
 
 	const tarballPath = join(packDir, pack.filename);
-	for (const versions of versionMatrix) {
-		await smokeInstalledPackage(tarballPath, pack, versions);
-	}
+	await smokeInstalledPackage(tarballPath, pack, piVersion, piTuiVersion);
 }
 
-async function smokeInstalledPackage(tarballPath, pack, { name, piVersion, piTuiVersion }) {
-	const installDir = join(tmpRoot, `install-${name}`);
+async function smokeInstalledPackage(tarballPath, pack, piVersion, piTuiVersion) {
+	const installDir = join(tmpRoot, "install");
 	await mkdir(installDir, { recursive: true });
 	await writeFile(
 		join(installDir, "package.json"),
@@ -89,6 +94,13 @@ async function smokeInstalledPackage(tarballPath, pack, { name, piVersion, piTui
 
 	const installedPackageJsonPath = join(installDir, "node_modules", "pi-agent-goal", "package.json");
 	const installedPackageJson = JSON.parse(await readFile(installedPackageJsonPath, "utf8"));
+	const changelog = await readFile(
+		join(dirname(installedPackageJsonPath), installedPackageJson.pi.changelogPath),
+		"utf8",
+	);
+	if (!changelog.includes(`## [${installedPackageJson.version}]`)) {
+		throw new Error(`Missing changelog entry for ${installedPackageJson.version}`);
+	}
 	const entry = installedPackageJson.exports?.["."] ?? installedPackageJson.main;
 	if (entry !== "./extensions/index.ts") {
 		throw new Error(`Package smoke failed. Unexpected package entry: ${entry}`);
@@ -112,8 +124,8 @@ async function smokeInstalledPackage(tarballPath, pack, { name, piVersion, piTui
 			env: {
 				...process.env,
 				PI_OFFLINE: "1",
-				PI_CODING_AGENT_DIR: join(tmpRoot, `agent-${name}`),
-				PI_CODING_AGENT_SESSION_DIR: join(tmpRoot, `sessions-${name}`),
+				PI_CODING_AGENT_DIR: join(tmpRoot, "agent"),
+				PI_CODING_AGENT_SESSION_DIR: join(tmpRoot, "sessions"),
 			},
 			timeoutMs,
 		},
@@ -127,7 +139,7 @@ async function smokeInstalledPackage(tarballPath, pack, { name, piVersion, piTui
 	}
 
 	console.log(
-		`smoke:package ${name} ok: ${pack.filename} includes ${pack.entryCount} files and installed entry ${entry} loads with pi ${piVersion} / pi-tui ${piTuiVersion}`,
+		`smoke:package ok: ${pack.filename} includes ${pack.entryCount} files and installed entry ${entry} loads with pi ${piVersion} / pi-tui ${piTuiVersion}`,
 	);
 }
 
@@ -138,43 +150,9 @@ function withoutInheritedNpmScriptPolicy() {
 	return env;
 }
 
-function getVersionMatrix(packageJson) {
-	const piOverride = process.env.PI_GOAL_PACKAGE_SMOKE_PI_VERSION;
-	const piTuiOverride = process.env.PI_GOAL_PACKAGE_SMOKE_PI_TUI_VERSION;
-	const latest = {
-		piVersion: exactVersion(packageJson.devDependencies["@earendil-works/pi-coding-agent"]),
-		piTuiVersion: exactVersion(packageJson.devDependencies["@earendil-works/pi-tui"]),
-	};
-
-	if (piOverride || piTuiOverride) {
-		return [
-			{
-				name: "override",
-				piVersion: piOverride ?? latest.piVersion,
-				piTuiVersion: piTuiOverride ?? latest.piTuiVersion,
-			},
-		];
-	}
-
-	return [
-		{
-			name: "minimum",
-			piVersion: minimumVersion(packageJson.peerDependencies["@earendil-works/pi-coding-agent"]),
-			piTuiVersion: minimumVersion(packageJson.peerDependencies["@earendil-works/pi-tui"]),
-		},
-		{ name: "latest", ...latest },
-	];
-}
-
-function minimumVersion(range) {
-	const match = /^>=([^\s]+)/.exec(range);
-	if (!match) throw new Error(`Package smoke cannot infer minimum version from peer range: ${range}`);
-	return match[1];
-}
-
 function exactVersion(range) {
 	const match = /^\^?(\d+\.\d+\.\d+)$/.exec(range);
-	if (!match) throw new Error(`Package smoke cannot infer latest validation version from: ${range}`);
+	if (!match) throw new Error(`Package smoke cannot infer baseline version from: ${range}`);
 	return match[1];
 }
 

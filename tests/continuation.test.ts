@@ -230,6 +230,21 @@ describe("goal continuation scheduler", () => {
 		);
 	});
 
+	it.each([
+		{ now: 2, done: [], reason: "no-progress" },
+		{ now: 1, done: ["Verified"], reason: undefined },
+	])("judges progress by the saved fields (time: $now, done: $done)", ({ now, done, reason }) => {
+		const created = createGoal();
+		const branch = [customEntry(created.entry)];
+		const { api, ctx } = createHarness({ enabled: true, branch });
+		const state = createGoalContinuationState();
+		state.queuedGoalId = "goal-1";
+		startQueuedGoalContinuation(api, state, ctx);
+		const update = persist({ action: "progress", goalId: "goal-1", now, progress: { done } }, created.state);
+		branch.push(customEntry(update.entry));
+		expect(finishRunningGoalContinuation(api, state, ctx)).toBe(reason);
+	});
+
 	it("continues after progress but stops at max turn cap", async () => {
 		const created = createGoal();
 		const progress = persist(
@@ -279,12 +294,14 @@ describe("goal continuation scheduler", () => {
 
 		registerGoalRuntime(pi);
 		expect(handlers.has("agent_end")).toBe(false);
+		await handlers.get("agent_before_settle")?.({ outcome: "completed" }, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		expect(
 			(pi as unknown as { sendUserMessage: ReturnType<typeof vi.fn> }).sendUserMessage,
 		).not.toHaveBeenCalled();
 
 		ctx.hasPendingMessages.mockReturnValue(false);
+		await handlers.get("agent_before_settle")?.({ outcome: "completed" }, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		expect(
@@ -326,6 +343,7 @@ describe("goal continuation scheduler", () => {
 		};
 
 		registerGoalRuntime(pi);
+		await handlers.get("agent_before_settle")?.({ outcome: "completed" }, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		await handlers.get("agent_start")?.({}, ctx);
 		branch.push(customEntry(progress.entry));
@@ -336,6 +354,7 @@ describe("goal continuation scheduler", () => {
 			expect.objectContaining({ action: "completed-turn" }),
 		);
 
+		await handlers.get("agent_before_settle")?.({ outcome: "completed" }, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		const continuationRecords = (
@@ -373,6 +392,7 @@ describe("goal continuation scheduler", () => {
 			expect.objectContaining({ type: "string", default: "3" }),
 		);
 
+		await handlers.get("agent_before_settle")?.({ outcome: "completed" }, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		expect(
 			(pi as unknown as { sendUserMessage: ReturnType<typeof vi.fn> }).sendUserMessage,
@@ -407,6 +427,7 @@ describe("goal continuation scheduler", () => {
 		};
 
 		registerGoalRuntime(pi);
+		await handlers.get("agent_before_settle")?.({ outcome: "completed" }, ctx);
 		await handlers.get("agent_settled")?.({}, ctx);
 		await handlers.get("input")?.(
 			{ type: "input", text: "Continue working toward active goal goal-1.", source: "extension" },

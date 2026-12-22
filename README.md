@@ -6,11 +6,9 @@ Repository: [`KristjanPikhof/Pi-Agent-Goal`](https://github.com/KristjanPikhof/P
 
 ## Compatibility
 
-Release `2026.9.21` requires Node.js `>=22.19.0`.
+Use upstream Pi `1.11.0` and Node.js `>=22.19.0` with `pi-agent-goal` `2026.12.22`. See the [changelog](docs/CHANGELOG.md) for what changed.
 
-The package supports `@earendil-works/pi-coding-agent` `>=0.86.0 <0.87.0` and `@earendil-works/pi-tui` `>=0.86.0 <0.87.0`. Development uses both packages at `^0.86.1`. Release validation runs package smoke checks against the minimum peer versions and the 0.86.1 development baseline. The coding-agent floor is required for structured system-prompt sections and the settled continuation lifecycle.
-
-Published package contents must include `extensions`, `src`, `README.md`, `docs`, and `LICENSE`. Keep docs links relative so they work from both GitHub and npm tarballs.
+Pi supplies the coding agent, TUI and TypeBox. The package uses `*` peer ranges as [Pi recommends](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/packages.md#declare-dependencies). The SDK tests and installed package checks target Pi `1.11.0`. Other host versions are unverified.
 
 ## Quick start
 
@@ -47,8 +45,10 @@ Use an already-approved path when a non-interactive run should begin immediately
 
 ```bash
 pi -e npm:pi-agent-goal -p "/goal import docs/prd.md --yes --start"
-pi -e npm:pi-agent-goal -p "/goal resume --start"
+pi -c -e npm:pi-agent-goal -p "/goal resume --start"
 ```
+
+The second command reopens the most recent session in this directory. It needs a paused goal. To import a path that contains spaces or flag names, quote the whole path: `/goal import "docs/Phase  1 --start notes.md" --yes`. Only flags outside the quotes count.
 
 ## Install options
 
@@ -78,13 +78,15 @@ See [`docs/setup.md`](docs/setup.md) for settings.json examples and local develo
 
 ## How plain goal review works
 
-Plain `/goal` text is a drafting request, not direct persistence. The command asks the chat agent to call `propose_goal_draft` once with:
+Plain `/goal` text asks the chat agent to call `propose_goal_draft` once with:
 
 - a concise objective,
 - concrete acceptance criteria,
 - optional source paths.
 
 Only the reviewed objective, criteria, and source paths are saved. If the model replies in prose instead of calling the tool, no goal is saved. If review UI is unavailable, the tool returns `review_ui_unavailable` and saves nothing.
+
+Start saves the proposal. Once drafting finishes successfully, Pi checks that the same goal is still active and starts a fresh run with the approved instructions. If interrupted, check `/goal status` and use `/goal start` to start the saved goal.
 
 ## Model tools
 
@@ -96,13 +98,15 @@ The extension exposes narrow tools on purpose:
 - `complete_goal`, mark an active goal complete with optional evidence.
 - `update_goal_progress`, update progress only.
 
-Expected denials, such as no active goal or missing authorization, return soft refusals with `details.status: "refused"`. Invalid input and unexpected failures remain hard tool errors.
+In Codemode, scripts can call `update_goal_progress` and read `{ goal, sourcePaths }` from `await tools.get_goal({})`. With no goal, the result is `{ goal: null, sourcePaths: [] }`. The model calls the other three tools directly, even in Codemode-only sessions.
+
+Expected denials, such as no active goal or missing authorization, return `details.status: "refused"`. Invalid input and unexpected failures raise tool errors.
 
 ## State and autonomy
 
 Canonical state is stored as Pi session custom entries of type `goal-state`. The extension reconstructs state from `ctx.sessionManager.getBranch()`, so forks, `/tree`, reload, and resume follow the selected branch instead of a global latest value.
 
-Active goals populate Pi's transcript-backed `goal` system-prompt section before agent turns. Legacy hidden `goal-context` messages are filtered from resumed sessions. Compaction preserves objective, criteria, source doc briefs, and progress in summary details. Full imported docs are not repeatedly pasted into model context.
+Pi summarizes the conversation during compaction. For work on an active goal, the extension builds one `goal` system-prompt section from the selected branch. It includes the objective, criteria, constraints, source briefs and progress. Replacement drafts use the old objective only for reference. The extension filters legacy hidden `goal-context` messages on resume.
 
 `/goal start` and `--start` queue one explicit handoff. They do not enable background work.
 
@@ -113,7 +117,7 @@ pi -e npm:pi-agent-goal --goal-continuation
 pi -e npm:pi-agent-goal --goal-continuation --goal-continuation-max-turns 3
 ```
 
-Continuation finalizes and considers the next turn on `agent_settled`, after Pi has finished retries, auto-compaction retries, and queued continuations. It only queues when the goal is active, Pi is idle, no pending user messages exist, and the stale-goal and max-turn guards pass.
+Pi must finish the run successfully and have no messages waiting. An abort, final error or cancelled review stops the handoff. Automatic work stops when the goal changes, a turn makes no progress, or the turn limit is reached (default: three).
 
 ## Known Codex parity gaps
 
@@ -125,7 +129,7 @@ These gaps are intentional for this Pi-native release:
 - no general model `update_goal` tool,
 - no automated proof of live TUI lifecycle behavior.
 
-Live TUI smoke for `/compact`, `/reload`, `/resume`, `/tree`, `/fork`, and the visible active-goal widget remains manual and release-blocking. Record evidence before release, or mark the release blocked. Automated tests cover the underlying hooks and reconstruction behavior, not the live terminal.
+Each release requires a [live terminal check](docs/acceptance-criteria.md#manual-session-lifecycle-smoke-checklist). See the [Pi 1.11.0 observations](docs/acceptance-criteria.md#terminal-results-for-20261222) for this version.
 
 ## Troubleshooting
 

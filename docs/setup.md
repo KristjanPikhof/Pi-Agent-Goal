@@ -6,11 +6,10 @@ Use this guide to install `pi-agent-goal` or load a local checkout while develop
 
 - macOS or Linux.
 - Node.js `>=22.19.0`.
-- `pi-agent-goal` release `2026.9.21`.
-- `@earendil-works/pi-coding-agent` `>=0.86.0 <0.87.0`.
-- `@earendil-works/pi-tui` `>=0.86.0 <0.87.0`.
+- `pi-agent-goal` version `2026.12.22`.
+- Upstream Pi `1.11.0` (coding agent and TUI).
 
-The coding-agent floor is required for structured system-prompt sections and the `agent_settled` lifecycle event. The published package uses peer dependencies so the extension shares the host Pi runtime instead of bundling another copy.
+Run `pi --version` to check your host. Pi supplies the coding agent, TUI and TypeBox. The wildcard peer ranges let Pi share its own packages. We test on Pi `1.11.0`.
 
 ## Install from npm
 
@@ -64,8 +63,10 @@ Use import or resume when a non-interactive run should save state and start imme
 
 ```bash
 pi -e npm:pi-agent-goal -p "/goal import docs/prd.md --yes --start"
-pi -e npm:pi-agent-goal -p "/goal resume --start"
+pi -c -e npm:pi-agent-goal -p "/goal resume --start"
 ```
+
+`-c` continues the latest session for the current directory. The resume example assumes that session has a paused goal.
 
 Plain `/goal <objective> --start` in non-interactive mode only queues the draft/review path. It does not persist or start work by itself.
 
@@ -94,9 +95,11 @@ Use project settings when a repo should always load the extension.
 ```bash
 git clone git@github.com:KristjanPikhof/Pi-Agent-Goal.git
 cd Pi-Agent-Goal
-npm install
+npm ci
 pi --no-extensions -e ./extensions/index.ts
 ```
+
+Pi 1.11.0 pins `semver` 7.8.5. This checkout overrides it to 7.8.6 for development to address an npm advisory. The override applies only when installing this repository as the root project. Installing the extension leaves your Pi installation unchanged.
 
 To link the checkout globally:
 
@@ -119,6 +122,7 @@ Published and local installs load the source extension entry:
 ```json
 {
 	"pi": {
+		"changelogPath": "./docs/CHANGELOG.md",
 		"extensions": ["./extensions/index.ts"]
 	}
 }
@@ -144,7 +148,7 @@ npm pack --dry-run
 npm run smoke:package
 ```
 
-The package smoke runs two pairings by default: the minimum versions inferred from the peer ranges (Pi 0.86.0 with Pi TUI 0.86.0), then the development baseline (Pi and Pi TUI 0.86.1). Set `PI_GOAL_PACKAGE_SMOKE_PI_VERSION` and `PI_GOAL_PACKAGE_SMOKE_PI_TUI_VERSION` to run one custom pairing instead. If only one override is set, the other package uses the development baseline.
+The package check installs the tarball with Pi and Pi TUI `1.11.0`, checks the packaged changelog, and runs `/goal`. Set `PI_GOAL_PACKAGE_SMOKE_PI_VERSION` or `PI_GOAL_PACKAGE_SMOKE_PI_TUI_VERSION` to test a different version of either package.
 
 ## Local verification
 

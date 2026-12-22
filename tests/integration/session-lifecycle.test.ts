@@ -4,10 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { handleGoalCommand } from "../../src/commands.js";
 import {
-	createGoalCompaction,
-	createGoalContextMessage,
 	createGoalContinuationState,
-	filterGoalContextMessages,
 	finishRunningGoalContinuation,
 	maybeQueueGoalContinuation,
 	registerGoalRuntime,
@@ -202,7 +199,7 @@ describe("session lifecycle integration coverage", () => {
 		expect(latestGoal(branch)?.status).toBe("complete");
 	});
 
-	it("covers goal system context, compaction preservation, stale contexts, and continuation safety", async () => {
+	it("stops continuation after a replacement or a turn without progress", async () => {
 		const create = persist(
 			{
 				action: "create",
@@ -218,31 +215,6 @@ describe("session lifecycle integration coverage", () => {
 		const branch = [customEntry(create.entry)];
 		const active = latestGoal(branch);
 		expect(active).not.toBeNull();
-
-		const contextMessage = createGoalContextMessage(active!);
-		expect(contextMessage?.content).toContain("<goal_context");
-		expect(
-			filterGoalContextMessages(
-				[
-					{ customType: "goal-context", content: 'goal_id="old"' },
-					{ customType: "goal-context", content: 'goal_id="goal-1" first' },
-					{ role: "user", content: "hello" },
-					{ customType: "goal-context", content: 'goal_id="goal-1" latest' },
-				],
-				active,
-			),
-		).toEqual([
-			{ role: "user", content: "hello" },
-			{ customType: "goal-context", content: 'goal_id="goal-1" latest' },
-		]);
-
-		const compaction = createGoalCompaction({
-			branchEntries: branch,
-			preparation: { previousSummary: "## Existing summary", firstKeptEntryId: "entry-1", tokensBefore: 100 },
-		});
-		expect(compaction?.compaction.summary).toContain("Objective: Keep context safe");
-		expect(compaction?.compaction.summary).toContain("docs/prd.md: brief survives");
-		expect(compaction?.compaction.details.goal).toMatchObject({ goalId: "goal-1" });
 
 		const appendEntry = vi.fn();
 		const sendUserMessage = vi.fn();

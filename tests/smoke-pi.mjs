@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-/* global AbortSignal, console, process */
-import { spawn } from "node:child_process";
-import { access, mkdir, rm } from "node:fs/promises";
+/* global console, process */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,81 +10,53 @@ import { fileURLToPath } from "node:url";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const piBin = join(repoRoot, "node_modules", ".bin", process.platform === "win32" ? "pi.cmd" : "pi");
 const mode = process.argv[2] ?? "goal";
-const timeoutMs = Number(process.env.PI_GOAL_SMOKE_TIMEOUT_MS ?? 30_000);
-const tmpRoot = await mkdir(join(tmpdir(), `pi-goal-smoke-${process.pid}-${mode}`), { recursive: true });
+assert.ok(mode === "goal" || mode === "continuation", `Unknown smoke mode: ${mode}`);
+const args = [
+	"--no-session",
+	"--no-extensions",
+	"-e",
+	join(repoRoot, "extensions/index.ts"),
+	"-e",
+	join(repoRoot, "tests/fixtures/print-provider.ts"),
+	"--model",
+	"goal-smoke/offline",
+];
+if (mode === "continuation") args.push("--goal-continuation", "--mode", "json");
+args.push("-p", '/goal import "test plan.md" --yes --start');
 
-const failureOutputPattern =
-	/(?:failed to load extension|unknown command|command exited with code|\berror\b)/i;
-
-const commands = {
-	goal: ["--no-session", "--no-extensions", "-e", "./extensions/index.ts", "-p", "/goal"],
-	continuation: [
-		"--no-session",
-		"--no-extensions",
-		"-e",
-		"./extensions/index.ts",
-		"--goal-continuation",
-		"-p",
-		"/goal",
-	],
-};
-
-if (!(mode in commands)) {
-	console.error(`Unknown smoke mode: ${mode}`);
-	process.exitCode = 2;
-} else {
-	try {
-		await access(piBin);
-		await access(join(repoRoot, "extensions", "index.ts"));
-		const result = await run(piBin, commands[mode], {
-			cwd: repoRoot,
-			env: {
-				...process.env,
-				PI_OFFLINE: "1",
-				PI_CODING_AGENT_DIR: join(tmpRoot, "agent"),
-				PI_CODING_AGENT_SESSION_DIR: join(tmpRoot, "sessions"),
-			},
-			timeoutMs,
-		});
-		const output = result.output.trim();
-		if (result.code !== 0 || failureOutputPattern.test(output)) {
-			console.error(output || `Smoke command exited with ${result.code ?? "unknown"}`);
-			process.exitCode = result.code || 1;
-		} else {
-			console.log(
-				`smoke:${mode} ok: pi ${commands[mode].join(" ")} loaded ./extensions/index.ts without failure output`,
-			);
-		}
-	} finally {
-		await rm(tmpRoot, { recursive: true, force: true });
-	}
-}
-
-function run(command, args, options) {
-	return new Promise((resolveRun, reject) => {
-		const signal = AbortSignal.timeout(options.timeoutMs);
-		let output = "";
-		const child = spawn(command, args, {
-			cwd: options.cwd,
-			env: options.env,
-			stdio: ["ignore", "pipe", "pipe"],
-			signal,
-		});
-		child.stdout.on("data", (chunk) => {
-			output += chunk;
-		});
-		child.stderr.on("data", (chunk) => {
-			output += chunk;
-		});
-		child.on("error", (error) => {
-			if (error.name === "AbortError") {
-				reject(
-					new Error(`Smoke command timed out after ${options.timeoutMs}ms: ${command} ${args.join(" ")}`),
-				);
-				return;
-			}
-			reject(error);
-		});
-		child.on("close", (code) => resolveRun({ code, output }));
+const cwd = await mkdtemp(join(tmpdir(), "pi-goal-smoke-"));
+try {
+	await writeFile(join(cwd, "test plan.md"), "# Objective\nTest the approved start\n");
+	const { stdout, stderr, status, error } = spawnSync(piBin, args, {
+		cwd,
+		stdio: ["ignore", "pipe", "pipe"],
+		encoding: "utf8",
+		env: {
+			...process.env,
+			PI_OFFLINE: "1",
+			PI_CODING_AGENT_DIR: join(cwd, "agent"),
+			PI_CODING_AGENT_SESSION_DIR: join(cwd, "sessions"),
+		},
+		timeout: Number(process.env.PI_GOAL_SMOKE_TIMEOUT_MS ?? 30_000),
+		maxBuffer: 8 * 1024 * 1024,
 	});
+	if (error) throw error;
+	assert.equal(status, 0, stderr);
+	assert.doesNotMatch(stderr, /failed to load extension|unknown command|\berror\b/i);
+	if (mode === "goal") {
+		assert.equal(stdout.trim(), "Approved goal started");
+	} else {
+		const replies = stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line))
+			.filter((event) => event.type === "message_end" && event.message.role === "assistant")
+			.map((event) => event.message.content[0]?.text);
+		assert.deepEqual(replies, ["Approved goal started", "Automatic continuation stopped"]);
+	}
+	console.log(
+		`smoke:${mode} ok: verified ${mode === "goal" ? "one print reply" : "one start and one continuation in JSON mode"}`,
+	);
+} finally {
+	await rm(cwd, { recursive: true, force: true });
 }

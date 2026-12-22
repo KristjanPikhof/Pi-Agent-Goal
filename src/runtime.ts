@@ -1,13 +1,13 @@
-import type { ExtensionAPI, InputEvent } from "@earendil-works/pi-coding-agent";
-import { createGoalStateSnapshot, loadGoalState } from "./state.js";
+import { isDeepStrictEqual } from "node:util";
+import type { AgentActivityOutcome, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { startActiveGoal } from "./commands.js";
+import { loadGoalState } from "./state.js";
 import { applyGoalUi, renderContinuationStatus } from "./ui.js";
 import {
-	compactGoalDetails,
 	GOAL_CONTEXT_CUSTOM_TYPE,
 	GOAL_SYSTEM_PROMPT_SECTION,
-	renderCompactGoalSummary,
+	isGoalDraftingPrompt,
 	renderContinuationPrompt,
-	renderGoalContext,
 	renderGoalSystemPromptSection,
 } from "./prompts.js";
 
@@ -18,13 +18,6 @@ export const DEFAULT_GOAL_CONTINUATION_MAX_TURNS = 3;
 
 interface GoalRuntimeContext {
 	sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
-}
-
-interface ContextMessage {
-	role?: string;
-	customType?: string;
-	content?: unknown;
-	details?: unknown;
 }
 
 interface ContinuationContext extends GoalRuntimeContext {
@@ -64,13 +57,13 @@ export type GoalContinuationStopReason =
 	| "duplicate-queue"
 	| "no-progress"
 	| "max-turns"
+	| "error"
 	| "user-interrupt";
 
 export interface GoalContinuationState {
 	queuedGoalId?: string;
 	runningGoalId?: string;
-	runningStartedAt?: number;
-	runningGoalUpdatedAt?: number;
+	progressAtStart?: GoalState["progress"];
 	stoppedGoalId?: string;
 	stoppedReason?: GoalContinuationStopReason;
 	turnCounts: Map<string, number>;
@@ -82,144 +75,125 @@ export interface GoalContinuationDecision {
 	goalId?: string;
 }
 
-export function registerGoalRuntime(pi: ExtensionAPI): void {
-	const api = pi as ExtensionAPI & ContinuationAPI;
-	const continuationState = createGoalContinuationState();
+interface GoalRun {
+	outcome?: AgentActivityOutcome;
+	draft?: "requested" | "reviewed";
+	reviewedGoalId?: string;
+	interrupted?: boolean;
+}
 
-	api.registerFlag?.("goal-continuation", {
+export function registerGoalRuntime(pi: ExtensionAPI) {
+	const continuationState = createGoalContinuationState();
+	let run: GoalRun = {};
+
+	pi.registerFlag?.("goal-continuation", {
 		description: "Opt in to automatic idle continuation for active /goal state",
 		type: "boolean",
 		default: false,
 	});
-	api.registerFlag?.("goal-continuation-max-turns", {
+	pi.registerFlag?.("goal-continuation-max-turns", {
 		description: "Maximum automatic continuation turns per goal",
 		type: "string",
 		default: String(DEFAULT_GOAL_CONTINUATION_MAX_TURNS),
 	});
 
-	pi.on("before_agent_start", async (event, ctx) => {
+	pi.on("before_agent_start", (event, ctx) => {
+		// An input hook can consume a submitted draft before a run starts.
+		if (event.messageType === "user" && isGoalDraftingPrompt(event.prompt)) {
+			run.draft = "requested";
+			return;
+		}
 		const goal = loadGoalState(ctx);
 		if (!isActiveGoal(goal)) return;
 		event.systemPromptOptions.sections[GOAL_SYSTEM_PROMPT_SECTION] = renderGoalSystemPromptSection(goal);
 	});
 
-	pi.on("context", async (event, ctx) => {
-		const goal = loadGoalState(ctx);
-		const messages = event.messages as ContextMessage[];
-		return { messages: filterGoalContextMessages(messages, goal) as typeof event.messages };
-	});
-
-	pi.on("session_before_compact", async (event) =>
-		createGoalCompaction(
-			event as {
-				preparation: { previousSummary?: string; firstKeptEntryId: string; tokensBefore: number };
-				branchEntries: Array<{ type: string; customType?: string; data?: unknown }>;
-			},
-		),
-	);
-
-	pi.on("input", async (event, ctx) => {
-		if (continuationState.queuedGoalId || continuationState.runningGoalId) {
-			if ((event as InputEvent).source !== "extension") {
-				stopGoalContinuation(api, continuationState, "user-interrupt");
-				updateContinuationStatus(ctx, continuationState);
-			}
+	pi.on("tool_call", ({ toolName }) => {
+		if (!run.draft) return;
+		// Pi runs every call in a batch, even after a tool returns terminate: true.
+		if (toolName === "propose_goal_draft" && run.draft === "reviewed") {
+			return { block: true, terminate: true, reason: "This run already reviewed a goal proposal." };
+		}
+		if (["create_goal", "complete_goal", "update_goal_progress"].includes(toolName)) {
+			return {
+				block: true,
+				terminate: true,
+				reason: "Only propose_goal_draft can save a goal during review.",
+			};
 		}
 	});
 
-	pi.on("agent_start", async (_event, ctx) => {
-		startQueuedGoalContinuation(api, continuationState, ctx);
+	pi.on("context", (event) => {
+		// Resumed sessions may still contain snapshots from before structured sections.
+		const messages = event.messages.filter(
+			(message) => message.role !== "custom" || message.customType !== GOAL_CONTEXT_CUSTOM_TYPE,
+		);
+		if (messages.length !== event.messages.length) return { messages };
 	});
 
-	pi.on("agent_settled", async (_event, ctx) => {
-		finishRunningGoalContinuation(api, continuationState, ctx);
-		await maybeQueueGoalContinuation(api, continuationState, ctx);
+	pi.on("input", (event, ctx) => {
+		if (event.source === "extension") return;
+		// Pi may drain user input before the settlement hook sees the queue.
+		if (event.streamingBehavior || !ctx.isIdle()) run.interrupted = true;
+		if (continuationState.queuedGoalId || continuationState.runningGoalId) {
+			stopGoalContinuation(pi, continuationState, "user-interrupt");
+			updateContinuationStatus(ctx, continuationState);
+		}
 	});
 
-	pi.on("session_start", async (_event, ctx) => {
-		refreshGoalUi(ctx);
-		updateContinuationStatus(ctx, continuationState);
+	pi.on("agent_start", (_event, ctx) => {
+		startQueuedGoalContinuation(pi, continuationState, ctx);
 	});
 
-	pi.on("session_shutdown", async (_event, ctx) => {
-		stopGoalContinuation(api, continuationState, "stale-goal");
-		updateContinuationStatus(ctx, continuationState);
+	pi.on("agent_before_settle", (event) => {
+		run.outcome = event.outcome;
 	});
 
-	pi.on("session_tree", async (_event, ctx) => {
-		stopGoalContinuation(api, continuationState, "stale-goal");
-		refreshGoalUi(ctx);
-		updateContinuationStatus(ctx, continuationState);
-	});
-}
-
-export function createGoalContextMessage(goal: GoalState):
-	| {
-			customType: string;
-			content: string;
-			display: false;
-			details: { goalId: string };
-	  }
-	| undefined {
-	if (!isActiveGoal(goal)) return undefined;
-	return {
-		customType: GOAL_CONTEXT_CUSTOM_TYPE,
-		content: renderGoalContext(goal),
-		display: false,
-		details: { goalId: goal.goalId },
-	};
-}
-
-export function filterGoalContextMessages<T extends ContextMessage>(
-	messages: T[],
-	goal: GoalState | null,
-): T[] {
-	const activeGoalId = isActiveGoal(goal) ? goal.goalId : undefined;
-	let lastCurrentContextIndex = -1;
-
-	if (activeGoalId) {
-		messages.forEach((message, index) => {
-			if (isGoalContextMessage(message) && messageHasGoalId(message, activeGoalId)) {
-				lastCurrentContextIndex = index;
+	pi.on("agent_settled", async (event, ctx) => {
+		const { outcome, draft, reviewedGoalId, interrupted } = run;
+		run = {};
+		if (event.aborted || interrupted || outcome === "aborted" || outcome === "error") {
+			stopGoalContinuation(pi, continuationState, outcome === "error" ? "error" : "user-interrupt");
+			updateContinuationStatus(ctx, continuationState);
+			return;
+		}
+		if (outcome !== "completed") return;
+		const stopped = finishRunningGoalContinuation(pi, continuationState, ctx);
+		if (draft) {
+			// A follow-up inside the drafting run would reuse its stale system prompt.
+			if (reviewedGoalId && ctx.isIdle() && !ctx.hasPendingMessages()) {
+				await startActiveGoal(pi, ctx, reviewedGoalId);
 			}
-		});
-	}
-
-	return messages.filter((message, index) => {
-		if (!isGoalContextMessage(message)) return true;
-		if (!activeGoalId) return false;
-		return index === lastCurrentContextIndex && messageHasGoalId(message, activeGoalId);
+			return;
+		}
+		if (!stopped) await maybeQueueGoalContinuation(pi, continuationState, ctx);
 	});
-}
 
-export function createGoalCompaction(event: {
-	preparation: { previousSummary?: string; firstKeptEntryId: string; tokensBefore: number };
-	branchEntries: Array<{ type: string; customType?: string; data?: unknown }>;
-}):
-	| {
-			compaction: {
-				summary: string;
-				firstKeptEntryId: string;
-				tokensBefore: number;
-				details: ReturnType<typeof compactGoalDetails>;
-			};
-	  }
-	| undefined {
-	const goal = createGoalStateSnapshot(event.branchEntries).current;
-	if (!isActiveGoal(goal)) return undefined;
+	pi.on("session_start", (_event, ctx) => {
+		refreshGoalUi(ctx);
+		updateContinuationStatus(ctx, continuationState);
+	});
 
-	const priorSummary = event.preparation.previousSummary?.trim();
-	const summary = [
-		priorSummary || "Conversation summary will continue from Pi's retained recent messages.",
-		renderCompactGoalSummary(goal),
-	].join("\n\n");
+	pi.on("session_shutdown", (_event, ctx) => {
+		run = {};
+		stopGoalContinuation(pi, continuationState, "stale-goal");
+		updateContinuationStatus(ctx, continuationState);
+	});
+
+	pi.on("session_tree", (_event, ctx) => {
+		run = {};
+		stopGoalContinuation(pi, continuationState, "stale-goal");
+		refreshGoalUi(ctx);
+		updateContinuationStatus(ctx, continuationState);
+	});
 
 	return {
-		compaction: {
-			summary,
-			firstKeptEntryId: event.preparation.firstKeptEntryId,
-			tokensBefore: event.preparation.tokensBefore,
-			details: compactGoalDetails(goal),
+		interruptRun() {
+			run.interrupted = true;
+		},
+		onDraftReview(goalId?: string) {
+			run.draft = "reviewed";
+			run.reviewedGoalId = goalId;
 		},
 	};
 }
@@ -282,8 +256,7 @@ export function startQueuedGoalContinuation(
 	state.turnCounts.set(goalId, turnCount);
 	state.queuedGoalId = undefined;
 	state.runningGoalId = goalId;
-	state.runningStartedAt = now;
-	state.runningGoalUpdatedAt = goal.updatedAt;
+	state.progressAtStart = goal.progress;
 	state.stoppedGoalId = undefined;
 	state.stoppedReason = undefined;
 	recordGoalContinuation(api, { action: "started", goalId, at: now, turnCount });
@@ -300,39 +273,19 @@ export function finishRunningGoalContinuation(
 	if (!goalId) return undefined;
 	const turnCount = state.turnCounts.get(goalId) ?? 0;
 	const goal = loadGoalState(ctx);
-	state.runningGoalId = undefined;
-	state.runningStartedAt = undefined;
-	const previousUpdatedAt = state.runningGoalUpdatedAt;
-	state.runningGoalUpdatedAt = undefined;
+	let reason: GoalContinuationStopReason | undefined;
+	if (!isActiveGoal(goal) || goal.goalId !== goalId) reason = "stale-goal";
+	else if (isDeepStrictEqual(state.progressAtStart, goal.progress)) reason = "no-progress";
+	else if (turnCount >= getMaxContinuationTurns(api)) reason = "max-turns";
 
-	if (!isActiveGoal(goal) || goal.goalId !== goalId) {
-		const reason: GoalContinuationStopReason = "stale-goal";
-		state.stoppedGoalId = goalId;
-		state.stoppedReason = reason;
-		recordGoalContinuation(api, { action: "stopped", goalId, at: now, turnCount, reason });
-		updateContinuationStatus(ctx, state);
-		return reason;
+	if (reason) stopGoalContinuation(api, state, reason, now);
+	else {
+		state.runningGoalId = undefined;
+		state.progressAtStart = undefined;
+		recordGoalContinuation(api, { action: "completed-turn", goalId, at: now, turnCount });
 	}
-	if (previousUpdatedAt !== undefined && goal.updatedAt <= previousUpdatedAt) {
-		const reason: GoalContinuationStopReason = "no-progress";
-		state.stoppedGoalId = goalId;
-		state.stoppedReason = reason;
-		recordGoalContinuation(api, { action: "stopped", goalId, at: now, turnCount, reason });
-		updateContinuationStatus(ctx, state);
-		return reason;
-	}
-	if (turnCount >= getMaxContinuationTurns(api)) {
-		const reason: GoalContinuationStopReason = "max-turns";
-		state.stoppedGoalId = goalId;
-		state.stoppedReason = reason;
-		recordGoalContinuation(api, { action: "stopped", goalId, at: now, turnCount, reason });
-		updateContinuationStatus(ctx, state);
-		return reason;
-	}
-
-	recordGoalContinuation(api, { action: "completed-turn", goalId, at: now, turnCount });
 	updateContinuationStatus(ctx, state);
-	return undefined;
+	return reason;
 }
 
 export function stopGoalContinuation(
@@ -341,11 +294,10 @@ export function stopGoalContinuation(
 	reason: GoalContinuationStopReason,
 	now = Date.now(),
 ): void {
-	const goalId = state.runningGoalId ?? state.queuedGoalId ?? state.stoppedGoalId;
+	const goalId = state.runningGoalId ?? state.queuedGoalId;
 	state.queuedGoalId = undefined;
 	state.runningGoalId = undefined;
-	state.runningStartedAt = undefined;
-	state.runningGoalUpdatedAt = undefined;
+	state.progressAtStart = undefined;
 	if (!goalId) return;
 	state.stoppedGoalId = goalId;
 	state.stoppedReason = reason;
@@ -391,17 +343,4 @@ function stopDecision(reason: GoalContinuationStopReason, goalId?: string): Goal
 
 function isActiveGoal(goal: GoalState | null): goal is GoalState {
 	return goal !== null && goal.status === "active";
-}
-
-function isGoalContextMessage(message: ContextMessage): boolean {
-	return message.customType === GOAL_CONTEXT_CUSTOM_TYPE;
-}
-
-function messageHasGoalId(message: ContextMessage, goalId: string): boolean {
-	const details = message.details;
-	if (typeof details === "object" && details !== null && "goalId" in details && details.goalId === goalId) {
-		return true;
-	}
-	const content = typeof message.content === "string" ? message.content : "";
-	return content.includes(`goal_id="${goalId.replace(/"/g, "&quot;")}"`);
 }

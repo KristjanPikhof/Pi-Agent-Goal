@@ -140,11 +140,10 @@ export function renderEditableGoalDraft(input: EditableGoalDraft): string {
 }
 
 export function resolveImportPath(inputPath: string, cwd: string): string {
-	const trimmed = inputPath.trim();
-	if (!trimmed) throw new GoalImportError("Usage: /goal import <file-or-directory>");
-	if (trimmed.includes("\0")) throw new GoalImportError("Import path contains invalid characters.");
+	if (!inputPath.trim()) throw new GoalImportError("Usage: /goal import <file-or-directory>");
+	if (inputPath.includes("\0")) throw new GoalImportError("Import path contains invalid characters.");
 
-	const resolved = path.resolve(cwd, trimmed);
+	const resolved = path.resolve(cwd, inputPath);
 	const relative = path.relative(cwd, resolved);
 	if (relative.startsWith("..") || path.isAbsolute(relative)) {
 		throw new GoalImportError("Import path must stay inside the current workspace.");

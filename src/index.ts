@@ -10,22 +10,18 @@ export {
 	parseGoalCommand,
 	registerGoalCommand,
 	reviewGoalProposal,
-	saveReviewedGoalAndOfferStart,
+	saveReviewedGoal,
 	startActiveGoal,
 } from "./commands.js";
 export type {
-	GoalProposalReviewResult,
 	GoalStartAPI,
 	GoalWorkflowContext,
 	ParsedGoalCommand,
 	SaveReviewedGoalOptions,
 } from "./commands.js";
 export {
-	createGoalCompaction,
-	createGoalContextMessage,
 	createGoalContinuationState,
 	DEFAULT_GOAL_CONTINUATION_MAX_TURNS,
-	filterGoalContextMessages,
 	finishRunningGoalContinuation,
 	GOAL_CONTINUATION_CUSTOM_TYPE,
 	maybeQueueGoalContinuation,
@@ -34,13 +30,11 @@ export {
 	stopGoalContinuation,
 } from "./runtime.js";
 export {
-	compactGoalDetails,
 	escapeXml,
 	GOAL_CONTEXT_CUSTOM_TYPE,
-	renderCompactGoalSummary,
 	renderContinuationPrompt,
 	renderGoalAgentDraftingPrompt,
-	renderGoalContext,
+	renderGoalSystemPromptSection,
 	renderGoalStartPrompt,
 } from "./prompts.js";
 export { preparePlainGoalDraft } from "./goal-prep.js";
@@ -98,7 +92,7 @@ export type {
 } from "./types.js";
 
 export default function goalExtension(pi: ExtensionAPI): void {
-	registerGoalCommand(pi);
-	registerGoalTools(pi);
-	registerGoalRuntime(pi);
+	const { interruptRun, onDraftReview } = registerGoalRuntime(pi);
+	registerGoalCommand(pi, interruptRun);
+	registerGoalTools(pi, onDraftReview);
 }
