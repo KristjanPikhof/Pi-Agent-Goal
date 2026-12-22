@@ -173,7 +173,10 @@ describe("goal tool execution", () => {
 
 	it("get_goal returns no-goal and current state details including source paths", () => {
 		const { pi, ctx, branch } = createHarness();
-		expect(executeGetGoal(ctx)).toMatchObject({ details: { goal: null } });
+		expect(executeGetGoal(ctx)).toMatchObject({
+			details: { goal: null },
+			structuredContent: { goal: null, sourcePaths: [] },
+		});
 
 		executeCreateGoal(
 			{
@@ -188,6 +191,10 @@ describe("goal tool execution", () => {
 		const result = executeGetGoal(ctx);
 		expect(result.content[0].text).toContain("Goal: Ship tools");
 		expect(result.details).toMatchObject({ sourcePaths: ["docs/prd.md"] });
+		expect(result.structuredContent).toMatchObject({
+			goal: { objective: "Ship tools", status: "active", acceptanceCriteria: ["tools pass"] },
+			sourcePaths: ["docs/prd.md"],
+		});
 		expect(latestGoalEntry(branch).state?.acceptanceCriteria).toEqual(["tools pass"]);
 	});
 

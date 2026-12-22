@@ -6,10 +6,12 @@ import {
 	fauxProvider,
 	fauxToolCall,
 	getCurrentSystemPrompt,
+	getCurrentTools,
 	InMemoryModelsStore,
 } from "@earendil-works/pi-ai";
 import {
 	createAgentSession,
+	createCodemodeExtension,
 	DefaultResourceLoader,
 	ModelRuntime,
 	SessionManager,
@@ -23,7 +25,7 @@ import goalExtension, {
 	toGoalStateEntry,
 } from "../../src/index.js";
 
-async function openSession({ active = true, continuation = false } = {}) {
+async function openSession({ active = true, continuation = false, codemode = false } = {}) {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-goal-sdk-"));
 	const agentDir = join(cwd, "agent");
 	const provider = fauxProvider({ tokensPerSecond: 1_000_000 });
@@ -35,6 +37,7 @@ async function openSession({ active = true, continuation = false } = {}) {
 	});
 	modelRuntime.registerNativeProvider(provider.provider);
 	const settingsManager = SettingsManager.inMemory({
+		defaultTools: codemode ? ["+codemode"] : undefined,
 		retry: { enabled: false },
 		compaction: { enabled: false, keepRecentTokens: 100 },
 	});
@@ -42,7 +45,9 @@ async function openSession({ active = true, continuation = false } = {}) {
 		cwd,
 		agentDir,
 		settingsManager,
-		extensionFactories: [goalExtension],
+		extensionFactories: codemode
+			? [goalExtension, createCodemodeExtension({ mode: "only" })]
+			: [goalExtension],
 		noExtensions: true,
 		noSkills: true,
 		noThemes: true,
@@ -104,6 +109,40 @@ const draft = reply(
 );
 
 describe("Pi SDK goal lifecycle", () => {
+	it("keeps review and terminal decisions directly available in Codemode only", async () => {
+		const { session, provider } = await openSession({ codemode: true });
+		const read = session.getToolDefinition("get_goal");
+		expect(read?.annotations?.readOnlyHint).toBe(true);
+		let declared: string[] = [];
+		let scriptResult = "";
+		provider.setResponses([
+			(ctx) => {
+				declared = getCurrentTools(ctx.messages).map((tool) => tool.name);
+				return reply(
+					fauxToolCall("codemode", {
+						code: `
+					await tools.update_goal_progress({summary: "Saved"});
+					const {goal} = await tools.get_goal({});
+					return goal.objective + ": " + goal.progress.lastSummary;
+				`,
+					}),
+					{ stopReason: "toolUse" },
+				);
+			},
+			(ctx) => {
+				scriptResult = JSON.stringify(ctx.messages.at(-1));
+				return reply("OK");
+			},
+		]);
+		await session.prompt("Record and read progress");
+		expect(declared).toEqual(
+			expect.arrayContaining(["codemode", "propose_goal_draft", "create_goal", "complete_goal"]),
+		);
+		expect(declared).not.toContain("get_goal");
+		expect(declared).not.toContain("update_goal_progress");
+		expect(scriptResult).toContain("Original objective: Saved");
+	});
+
 	it("keeps native conversation summaries and restores the current goal after repeated compactions", async () => {
 		const { session, provider, sessionManager } = await openSession();
 		for (const iteration of [1, 2]) {

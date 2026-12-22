@@ -14,6 +14,25 @@ import type { GoalDraftProposal } from "./goal-prep.js";
 import type { GoalProgress, GoalSourceDoc, GoalState } from "./types.js";
 
 export const getGoalParams = Type.Object({}, { additionalProperties: false });
+const getGoalOutput = Type.Object({
+	goal: Type.Union([
+		Type.Null(),
+		Type.Object({
+			goalId: Type.String(),
+			objective: Type.String(),
+			status: Type.String({ enum: ["active", "paused", "complete"] }),
+			acceptanceCriteria: Type.Array(Type.String()),
+			constraints: Type.Array(Type.String()),
+			progress: Type.Object({
+				done: Type.Array(Type.String()),
+				current: Type.Optional(Type.String()),
+				blocked: Type.Array(Type.String()),
+				lastSummary: Type.String(),
+			}),
+		}),
+	]),
+	sourcePaths: Type.Array(Type.String()),
+});
 export const createGoalParams = Type.Object(
 	{
 		objective: Type.String({ description: "The concrete user-approved objective to start pursuing." }),
@@ -111,6 +130,8 @@ export type GoalTheme = {
 export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: string | null) => void): void {
 	pi.registerTool({
 		name: "get_goal",
+		annotations: { readOnlyHint: true, openWorldHint: false },
+		outputSchema: getGoalOutput,
 		label: "Get Goal",
 		description: "Get the current long-running goal state and source paths.",
 		promptSnippet:
@@ -130,6 +151,7 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: stri
 
 	pi.registerTool({
 		name: "create_goal",
+		exposure: "model-only",
 		label: "Create Goal",
 		description:
 			"Create a goal only when explicitly requested by the user or system/developer instructions. Refuses if a goal exists.",
@@ -160,6 +182,7 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: stri
 
 	pi.registerTool({
 		name: "propose_goal_draft",
+		exposure: "model-only",
 		label: "Propose Goal Draft",
 		description:
 			"Open a structured /goal draft for user review. Saves only after the user chooses Start in the review UI.",
@@ -178,6 +201,7 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: stri
 
 	pi.registerTool({
 		name: "complete_goal",
+		exposure: "model-only",
 		label: "Complete Goal",
 		description:
 			"Mark the active goal complete only when the objective is achieved and no required work remains.",
@@ -226,14 +250,26 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: stri
 	});
 }
 
-export function executeGetGoal(ctx: GoalToolContext): GoalToolResult {
+export function executeGetGoal(
+	ctx: GoalToolContext,
+): GoalToolResult & { structuredContent: Static<typeof getGoalOutput> } {
 	const current = loadGoalState(ctx);
 	if (!current) {
-		return { content: [{ type: "text", text: "No goal is currently set." }], details: { goal: null } };
+		return {
+			content: [{ type: "text", text: "No goal is currently set." }],
+			details: { goal: null },
+			structuredContent: { goal: null, sourcePaths: [] },
+		};
 	}
+	const { goalId, objective, status, acceptanceCriteria, constraints, progress } = current;
+	const sourcePaths = current.sourceDocs.map((doc) => doc.path);
 	return {
 		content: [{ type: "text", text: renderGoalStatus(current) }],
-		details: { goal: current, sourcePaths: current.sourceDocs.map((doc) => doc.path) },
+		details: { goal: current, sourcePaths },
+		structuredContent: {
+			goal: { goalId, objective, status, acceptanceCriteria, constraints, progress },
+			sourcePaths,
+		},
 	};
 }
 
