@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AgentActivityOutcome, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { startActiveGoal } from "./commands.js";
 import { loadGoalState } from "./state.js";
@@ -62,7 +63,7 @@ export type GoalContinuationStopReason =
 export interface GoalContinuationState {
 	queuedGoalId?: string;
 	runningGoalId?: string;
-	runningGoalUpdatedAt?: number;
+	progressAtStart?: GoalState["progress"];
 	stoppedGoalId?: string;
 	stoppedReason?: GoalContinuationStopReason;
 	turnCounts: Map<string, number>;
@@ -255,7 +256,7 @@ export function startQueuedGoalContinuation(
 	state.turnCounts.set(goalId, turnCount);
 	state.queuedGoalId = undefined;
 	state.runningGoalId = goalId;
-	state.runningGoalUpdatedAt = goal.updatedAt;
+	state.progressAtStart = goal.progress;
 	state.stoppedGoalId = undefined;
 	state.stoppedReason = undefined;
 	recordGoalContinuation(api, { action: "started", goalId, at: now, turnCount });
@@ -274,14 +275,13 @@ export function finishRunningGoalContinuation(
 	const goal = loadGoalState(ctx);
 	let reason: GoalContinuationStopReason | undefined;
 	if (!isActiveGoal(goal) || goal.goalId !== goalId) reason = "stale-goal";
-	else if (state.runningGoalUpdatedAt !== undefined && goal.updatedAt <= state.runningGoalUpdatedAt)
-		reason = "no-progress";
+	else if (isDeepStrictEqual(state.progressAtStart, goal.progress)) reason = "no-progress";
 	else if (turnCount >= getMaxContinuationTurns(api)) reason = "max-turns";
 
 	if (reason) stopGoalContinuation(api, state, reason, now);
 	else {
 		state.runningGoalId = undefined;
-		state.runningGoalUpdatedAt = undefined;
+		state.progressAtStart = undefined;
 		recordGoalContinuation(api, { action: "completed-turn", goalId, at: now, turnCount });
 	}
 	updateContinuationStatus(ctx, state);
@@ -297,7 +297,7 @@ export function stopGoalContinuation(
 	const goalId = state.runningGoalId ?? state.queuedGoalId;
 	state.queuedGoalId = undefined;
 	state.runningGoalId = undefined;
-	state.runningGoalUpdatedAt = undefined;
+	state.progressAtStart = undefined;
 	if (!goalId) return;
 	state.stoppedGoalId = goalId;
 	state.stoppedReason = reason;

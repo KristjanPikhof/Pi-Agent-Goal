@@ -1,4 +1,5 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
+import { renderProgressSummary } from "./prompts.js";
 import type { GoalState, GoalStatus } from "./types.js";
 
 export const GOAL_USAGE = [
@@ -84,7 +85,7 @@ export function renderGoalSummary(goal: GoalState): string {
 	const lines = [
 		`Goal: ${goal.objective}`,
 		`Status: ${goal.status}`,
-		`Progress: ${goal.progress.lastSummary || "No progress recorded yet."}`,
+		`Progress: ${renderProgressSummary(goal.progress)}`,
 	];
 
 	if (goal.progress.current) lines.push(`Current: ${goal.progress.current}`);

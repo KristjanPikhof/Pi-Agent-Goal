@@ -90,6 +90,12 @@ describe("goal UI renderers", () => {
 		expect(renderGoalWidget(goal({ status: "complete" }))).toBeUndefined();
 	});
 
+	it("shows completed work even when no summary was supplied", () => {
+		const status = renderGoalStatus(goal({ progress: { done: ["Checked"], blocked: [], lastSummary: "" } }));
+		expect(status).toContain("Checked");
+		expect(status).not.toContain("No progress recorded yet.");
+	});
+
 	it("renders readable summaries and expanded status", () => {
 		const summary = renderGoalSummary(goal());
 		expect(summary).toContain("Goal: Ship polished goal UI");

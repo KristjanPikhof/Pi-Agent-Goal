@@ -1,4 +1,4 @@
-import type { GoalSourceDoc, GoalState } from "./types.js";
+import type { GoalProgress, GoalSourceDoc, GoalState } from "./types.js";
 
 export const GOAL_CONTEXT_CUSTOM_TYPE = "goal-context";
 export const GOAL_SYSTEM_PROMPT_SECTION = "goal";
@@ -132,6 +132,12 @@ function formatSourceDocs(sourceDocs: GoalSourceDoc[]): string[] {
 	);
 }
 
+export function renderProgressSummary({ lastSummary, done, current, blocked }: GoalProgress): string {
+	if (lastSummary) return lastSummary;
+	if (done.length || current || blocked.length) return `${done.length} completed`;
+	return "No progress recorded yet.";
+}
+
 function renderGoalContextBody(goal: GoalState): string[] {
 	return [
 		`Objective: ${escapeXml(goal.objective)}`,
@@ -140,7 +146,8 @@ function renderGoalContextBody(goal: GoalState): string[] {
 		...formatAcceptanceCriteriaXmlList(goal.acceptanceCriteria),
 		goal.constraints.length ? "Constraints:" : undefined,
 		...goal.constraints.map((constraint) => `- ${escapeXml(constraint)}`),
-		`Current progress: ${escapeXml(goal.progress.lastSummary || "No progress recorded yet.")}`,
+		`Current progress: ${escapeXml(renderProgressSummary(goal.progress))}`,
+		...goal.progress.done.map((item) => `Done: ${escapeXml(item)}`),
 		goal.progress.current ? `Current work: ${escapeXml(goal.progress.current)}` : undefined,
 		goal.progress.blocked.length > 0 ? `Blocked: ${escapeXml(goal.progress.blocked.join("; "))}` : undefined,
 		"Source docs:",

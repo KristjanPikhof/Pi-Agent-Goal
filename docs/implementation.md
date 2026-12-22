@@ -119,7 +119,7 @@ During drafting, the runtime blocks `create_goal`, `complete_goal` and `update_g
 
 The runtime still removes legacy `goal-context` messages from resumed sessions so old hidden entries cannot duplicate or override the current system section.
 
-Pi handles compaction, including previous summaries, conversation history and custom instructions. The extension reads `goal-state` entries on the selected branch even after repeated compactions. `before_agent_start` builds one section with the current objective, status, criteria, constraints, source briefs, progress summary, current work and blockers.
+Pi handles compaction, including previous summaries, conversation history and custom instructions. The extension reads `goal-state` entries on the selected branch even after repeated compactions. `before_agent_start` builds one section with the current objective, status, criteria, constraints, source briefs, progress summary, completed items, current work and blockers.
 
 ## Start handoff and continuation
 
@@ -153,7 +153,7 @@ Continuation queues only when:
 
 `agent_before_settle` records the run outcome. At `agent_settled`, Pi has finished retries and queued work. The runtime checks for aborts separately because an aborted run can skip `agent_before_settle`. Only a completed run can schedule work.
 
-It records `goal-continuation` custom entries and stops on stale goal, pause, clear, complete, replacement, user interrupt, no progress, duplicate queue, pending messages, busy state, disabled flag, or max-turn cap.
+The runtime compares the progress fields at the start and end of each automatic turn. Saving the same values again stops continuation with `no-progress`. A change counts even if both updates have the same timestamp. Pi records scheduling decisions in `goal-continuation` custom entries.
 
 ## UI behavior
 

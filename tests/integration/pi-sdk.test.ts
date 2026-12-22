@@ -165,6 +165,13 @@ describe("Pi SDK goal lifecycle", () => {
 
 	it("keeps native conversation summaries and restores the current goal after repeated compactions", async () => {
 		const { session, provider, sessionManager } = await openSession();
+		sessionManager.appendCustomEntry(
+			"goal-state",
+			toGoalStateEntry(
+				{ action: "progress", goalId: "original", now: 2, progress: { done: ["Checked <input>"] } },
+				loadGoalState({ sessionManager }),
+			),
+		);
 		for (const iteration of [1, 2]) {
 			const decision = `Important decision ${iteration}`;
 			let summaryInput = "";
@@ -196,6 +203,8 @@ describe("Pi SDK goal lifecycle", () => {
 		expect(prompt.match(/<goal_context /g)).toHaveLength(1);
 		expect(prompt).toContain("Objective: Original objective");
 		expect(prompt).toContain("Preserve &lt;literal&gt; values");
+		expect(prompt).toContain("Checked &lt;input&gt;");
+		expect(prompt).not.toContain("No progress recorded yet.");
 	});
 
 	it("filters even matching legacy goal messages from resumed conversations", async () => {
@@ -390,6 +399,18 @@ describe("Pi SDK goal lifecycle", () => {
 			expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
 		},
 	);
+
+	it("stops after a continuation that saves the same progress again", async () => {
+		const { session, provider } = await openSession({ continuation: true });
+		provider.setResponses([
+			reply("First step"),
+			reply(fauxToolCall("update_goal_progress", { done: [] }), { stopReason: "toolUse" }),
+			reply("Nothing changed"),
+			reply("Unexpected continuation"),
+		]);
+		await session.prompt("Work");
+		expect(provider.state.callCount).toBe(3);
+	});
 
 	it("continues a successful active goal once and stops on no progress", async () => {
 		const { session, provider } = await openSession({ continuation: true });
