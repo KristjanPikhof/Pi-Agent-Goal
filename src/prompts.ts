@@ -3,6 +3,8 @@ import type { GoalProgress, GoalSourceDoc, GoalState } from "./types.js";
 export const GOAL_CONTEXT_CUSTOM_TYPE = "goal-context";
 export const GOAL_SYSTEM_PROMPT_SECTION = "goal";
 const GOAL_DRAFT_INTRO = "You are drafting a /goal for user review.";
+const GOAL_DRAFT_CHECK =
+	"Check every constraint is present and include at least one acceptance criterion. For improvements, compare the same measure to the baseline. Do not invent numbers.";
 const DRAFT_FIELDS = [
 	'objective: Keep the user\'s wording for the requested result, constraints and exclusions. Keep explicit limits like "Do not edit files" in the objective.',
 	"acceptanceCriteria: Give at least one observable check. Cover every requested outcome and constraint. For reviews, report findings or state that none were found.",
@@ -47,7 +49,7 @@ export function renderGoalAgentDraftingPrompt(
 		"<goal_request>",
 		escapeXml(plainObjective),
 		"</goal_request>",
-		"Check every constraint is present and include at least one acceptance criterion. For improvements, compare the same measure to the baseline. Do not invent numbers.",
+		GOAL_DRAFT_CHECK,
 	]
 		.filter((line): line is string => line !== undefined)
 		.join("\n");
@@ -63,18 +65,39 @@ export function renderGoalProposalPrompt(objective: string): string {
 	].join("\n");
 }
 
-export function renderGoalStartPrompt(goal: GoalState): string {
+export function renderGoalStartPrompt(goal: Pick<GoalState, "goalId">): string {
 	return [
 		`Start working toward active goal ${escapeXml(goal.goalId)} now.`,
 		"Use the goal system section. Check what is already done, then work through the unmet requirements until verified or blocked.",
 	].join("\n");
 }
 
-export function renderContinuationPrompt(goal: GoalState): string {
+export function renderContinuationPrompt(goal: Pick<GoalState, "goalId">): string {
 	return [
 		`Continue working toward active goal ${escapeXml(goal.goalId)}.`,
 		"Use the goal section. If the result is ready, call complete_goal with evidence, then report it. If blocked, record why with update_goal_progress and ask for help. Otherwise take one verifiable step.",
 	].join("\n");
+}
+
+// Pi displays sendUserMessage prompts in chat. Only change their TUI presentation.
+export function renderGoalTranscript(markdown: string): string {
+	if (markdown.startsWith(`${GOAL_DRAFT_INTRO}\n`) && markdown.endsWith(`\n${GOAL_DRAFT_CHECK}`)) {
+		const request = markdown.match(/\n<goal_request>\n([^<]*)\n<\/goal_request>\n/)?.[1];
+		if (request) {
+			// Decode this wrapper once, preserving literal entities in pasted code.
+			const text = request
+				.replaceAll("&apos;", "'")
+				.replaceAll("&quot;", '"')
+				.replaceAll("&lt;", "<")
+				.replaceAll("&gt;", ">")
+				.replaceAll("&amp;", "&");
+			return `**/goal**\n\n${text}`;
+		}
+	}
+	const goalId = markdown.match(/^(?:Start|Continue) working toward active goal ([\w-]+)/)?.[1];
+	if (goalId && markdown === renderGoalStartPrompt({ goalId })) return "**Starting goal**";
+	if (goalId && markdown === renderContinuationPrompt({ goalId })) return "**Continuing goal automatically**";
+	return markdown;
 }
 
 export function renderGoalSystemPromptSection(goal: GoalState): string {

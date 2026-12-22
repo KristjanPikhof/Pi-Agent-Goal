@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerGoalCommand } from "./commands.js";
+import { renderGoalTranscript } from "./prompts.js";
 import { registerGoalTools } from "./tools.js";
 import { registerGoalRuntime } from "./runtime.js";
 
@@ -92,6 +93,7 @@ export type {
 } from "./types.js";
 
 export default function goalExtension(pi: ExtensionAPI): void {
+	pi.registerMarkdownTransformer(renderGoalTranscript, { messageTypes: ["user"] });
 	const { interruptRun, onDraftReview } = registerGoalRuntime(pi);
 	registerGoalCommand(pi, interruptRun);
 	registerGoalTools(pi, onDraftReview);
