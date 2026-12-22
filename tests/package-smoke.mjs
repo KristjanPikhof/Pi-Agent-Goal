@@ -51,8 +51,10 @@ async function runPackageSmoke() {
 		"docs/README.md",
 		"docs/CHANGELOG.md",
 		"docs/setup.md",
-		"docs/implementation.md",
-		"docs/acceptance-criteria.md",
+		"docs/workflows.md",
+		"docs/goal-reference.md",
+		"docs/troubleshooting.md",
+		"docs/maintaining.md",
 		"README.md",
 		"LICENSE",
 	];
