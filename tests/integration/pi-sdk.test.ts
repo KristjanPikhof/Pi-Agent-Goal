@@ -104,6 +104,59 @@ const draft = reply(
 );
 
 describe("Pi SDK goal lifecycle", () => {
+	it("keeps native conversation summaries and restores the current goal after repeated compactions", async () => {
+		const { session, provider, sessionManager } = await openSession();
+		for (const iteration of [1, 2]) {
+			const decision = `Important decision ${iteration}`;
+			let summaryInput = "";
+			provider.setResponses([
+				reply("Recorded"),
+				reply("OK"),
+				(ctx) => {
+					summaryInput = JSON.stringify(ctx.messages);
+					return reply(`Summary ${iteration}`);
+				},
+			]);
+			await session.prompt(decision + " earlier details".repeat(60));
+			await session.prompt("Recent work".repeat(80));
+			const result = await session.compact("Keep the decisions");
+			expect(summaryInput).toContain(decision);
+			expect(summaryInput).toContain("Keep the decisions");
+			if (iteration === 2) expect(summaryInput).toContain("Summary 1");
+			expect(result.summary).toBe(`Summary ${iteration}`);
+			expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
+		}
+		let prompt = "";
+		provider.setResponses([
+			(ctx) => {
+				prompt = getCurrentSystemPrompt(ctx.messages);
+				return reply("OK");
+			},
+		]);
+		await session.prompt("Continue");
+		expect(prompt.match(/<goal_context /g)).toHaveLength(1);
+		expect(prompt).toContain("Objective: Original objective");
+		expect(prompt).toContain("Preserve &lt;literal&gt; values");
+	});
+	it("filters even matching legacy goal messages from resumed conversations", async () => {
+		const { session, provider, sessionManager } = await openSession();
+		sessionManager.appendCustomMessageEntry("goal-context", "Outdated content", false, {
+			goalId: "original",
+		});
+		sessionManager.appendCustomMessageEntry("other", "Unrelated content", false);
+		session.refreshContext();
+		let messages = "";
+		provider.setResponses([
+			(ctx) => {
+				messages = JSON.stringify(ctx.messages);
+				return reply("OK");
+			},
+		]);
+		await session.prompt("Continue");
+		expect(messages).toContain("Unrelated content");
+		expect(messages).not.toContain("Outdated content");
+	});
+
 	it.each([false, true])("starts the reviewed objective once (existing goal: %s)", async (active) => {
 		const { session, provider } = await openSession({ active });
 		let prompt = "";

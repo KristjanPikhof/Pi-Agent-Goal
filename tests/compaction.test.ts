@@ -57,10 +57,7 @@ describe("goal runtime hooks", () => {
 			},
 			ctx,
 		)) as { messages: unknown[] };
-		expect(filtered.messages).toEqual([
-			{ role: "user", content: "hello" },
-			{ role: "custom", customType: "goal-context", content: 'goal_id="goal-1" latest' },
-		]);
+		expect(filtered.messages).toEqual([{ role: "user", content: "hello" }]);
 	});
 
 	it("does not inject context for paused, complete, or cleared goals", async () => {
@@ -90,56 +87,7 @@ describe("goal runtime hooks", () => {
 		expect(clearEvent.systemPromptOptions.sections).not.toHaveProperty(GOAL_SYSTEM_PROMPT_SECTION);
 	});
 
-	it("preserves active goal details during compaction", async () => {
-		const create = persist(
-			{
-				action: "create",
-				goalId: "goal-1",
-				objective: "Compact safely",
-				now: 1,
-				acceptanceCriteria: ["criteria survives"],
-				sourceDocs: [{ path: "docs/prd.md", kind: "prd", brief: "brief survives", extractedAt: 1 }],
-				progress: { done: ["done survives"], current: "current survives", lastSummary: "summary survives" },
-			},
-			null,
-		);
-		const { handlers } = createRuntimeHarness([customEntry(create.entry)]);
-
-		const result = (await handlers.get("session_before_compact")?.({
-			branchEntries: [customEntry(create.entry)],
-			preparation: {
-				previousSummary: "## Previous\nKeep this.",
-				firstKeptEntryId: "entry-1",
-				tokensBefore: 123,
-			},
-		})) as {
-			compaction: { summary: string; details: unknown; firstKeptEntryId: string; tokensBefore: number };
-		};
-
-		expect(result.compaction).toMatchObject({ firstKeptEntryId: "entry-1", tokensBefore: 123 });
-		expect(result.compaction.summary).toContain("## Previous\nKeep this.");
-		expect(result.compaction.summary).toContain("Objective: Compact safely");
-		expect(result.compaction.summary).toContain("criteria survives");
-		expect(result.compaction.summary).toContain("docs/prd.md: brief survives");
-		expect(result.compaction.summary).toContain("summary survives");
-		expect(result.compaction.details).toMatchObject({
-			goal: {
-				goalId: "goal-1",
-				objective: "Compact safely",
-				acceptanceCriteria: ["criteria survives"],
-				sourceDocs: [{ path: "docs/prd.md", brief: "brief survives" }],
-				progress: { done: ["done survives"], current: "current survives", lastSummary: "summary survives" },
-			},
-		});
-	});
-
-	it("skips custom compaction when no active goal exists", async () => {
-		const { handlers } = createRuntimeHarness([]);
-		await expect(
-			handlers.get("session_before_compact")?.({
-				branchEntries: [],
-				preparation: { firstKeptEntryId: "entry-1", tokensBefore: 123 },
-			}),
-		).resolves.toBeUndefined();
+	it("leaves conversation summaries to Pi", () => {
+		expect(createRuntimeHarness([]).handlers.has("session_before_compact")).toBe(false);
 	});
 });

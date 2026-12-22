@@ -1,14 +1,11 @@
 import type { AgentActivityOutcome, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { startActiveGoal } from "./commands.js";
-import { createGoalStateSnapshot, loadGoalState } from "./state.js";
+import { loadGoalState } from "./state.js";
 import { applyGoalUi, renderContinuationStatus } from "./ui.js";
 import {
-	compactGoalDetails,
 	GOAL_CONTEXT_CUSTOM_TYPE,
 	GOAL_SYSTEM_PROMPT_SECTION,
-	renderCompactGoalSummary,
 	renderContinuationPrompt,
-	renderGoalContext,
 	renderGoalSystemPromptSection,
 } from "./prompts.js";
 
@@ -19,13 +16,6 @@ export const DEFAULT_GOAL_CONTINUATION_MAX_TURNS = 3;
 
 interface GoalRuntimeContext {
 	sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
-}
-
-interface ContextMessage {
-	role?: string;
-	customType?: string;
-	content?: unknown;
-	details?: unknown;
 }
 
 interface ContinuationContext extends GoalRuntimeContext {
@@ -108,20 +98,13 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) =
 		event.systemPromptOptions.sections[GOAL_SYSTEM_PROMPT_SECTION] = renderGoalSystemPromptSection(goal);
 	});
 
-	pi.on("context", async (event, ctx) => {
-		const goal = loadGoalState(ctx);
-		const messages = event.messages as ContextMessage[];
-		return { messages: filterGoalContextMessages(messages, goal) as typeof event.messages };
+	pi.on("context", (event) => {
+		// Resumed sessions may still contain snapshots from before structured sections.
+		const messages = event.messages.filter(
+			(message) => message.role !== "custom" || message.customType !== GOAL_CONTEXT_CUSTOM_TYPE,
+		);
+		if (messages.length !== event.messages.length) return { messages };
 	});
-
-	pi.on("session_before_compact", async (event) =>
-		createGoalCompaction(
-			event as {
-				preparation: { previousSummary?: string; firstKeptEntryId: string; tokensBefore: number };
-				branchEntries: Array<{ type: string; customType?: string; data?: unknown }>;
-			},
-		),
-	);
 
 	pi.on("input", async (event, ctx) => {
 		if (event.source === "extension") return;
@@ -180,77 +163,6 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) =
 
 	return (goalId) => {
 		reviewedGoalId = goalId;
-	};
-}
-
-export function createGoalContextMessage(goal: GoalState):
-	| {
-			customType: string;
-			content: string;
-			display: false;
-			details: { goalId: string };
-	  }
-	| undefined {
-	if (!isActiveGoal(goal)) return undefined;
-	return {
-		customType: GOAL_CONTEXT_CUSTOM_TYPE,
-		content: renderGoalContext(goal),
-		display: false,
-		details: { goalId: goal.goalId },
-	};
-}
-
-export function filterGoalContextMessages<T extends ContextMessage>(
-	messages: T[],
-	goal: GoalState | null,
-): T[] {
-	const activeGoalId = isActiveGoal(goal) ? goal.goalId : undefined;
-	let lastCurrentContextIndex = -1;
-
-	if (activeGoalId) {
-		messages.forEach((message, index) => {
-			if (isGoalContextMessage(message) && messageHasGoalId(message, activeGoalId)) {
-				lastCurrentContextIndex = index;
-			}
-		});
-	}
-
-	return messages.filter((message, index) => {
-		if (!isGoalContextMessage(message)) return true;
-		if (!activeGoalId) return false;
-		return index === lastCurrentContextIndex && messageHasGoalId(message, activeGoalId);
-	});
-}
-
-export function createGoalCompaction(event: {
-	preparation: { previousSummary?: string; firstKeptEntryId: string; tokensBefore: number };
-	branchEntries: Array<{ type: string; customType?: string; data?: unknown }>;
-}):
-	| {
-			compaction: {
-				summary: string;
-				firstKeptEntryId: string;
-				tokensBefore: number;
-				details: ReturnType<typeof compactGoalDetails>;
-			};
-	  }
-	| undefined {
-	const goal = createGoalStateSnapshot(event.branchEntries).current;
-	if (!isActiveGoal(goal)) return undefined;
-
-	const priorSummary = event.preparation.previousSummary?.trim();
-	const summary = [
-		priorSummary || "Conversation summary will continue from Pi's retained recent messages.",
-		renderCompactGoalSummary(goal),
-	].join("\n\n");
-
-	return {
-		compaction: {
-			summary,
-			firstKeptEntryId: event.preparation.firstKeptEntryId,
-			tokensBefore: event.preparation.tokensBefore,
-			details: compactGoalDetails(goal),
-		},
 	};
 }
 
@@ -421,17 +333,4 @@ function stopDecision(reason: GoalContinuationStopReason, goalId?: string): Goal
 
 function isActiveGoal(goal: GoalState | null): goal is GoalState {
 	return goal !== null && goal.status === "active";
-}
-
-function isGoalContextMessage(message: ContextMessage): boolean {
-	return message.customType === GOAL_CONTEXT_CUSTOM_TYPE;
-}
-
-function messageHasGoalId(message: ContextMessage, goalId: string): boolean {
-	const details = message.details;
-	if (typeof details === "object" && details !== null && "goalId" in details && details.goalId === goalId) {
-		return true;
-	}
-	const content = typeof message.content === "string" ? message.content : "";
-	return content.includes(`goal_id="${goalId.replace(/"/g, "&quot;")}"`);
 }

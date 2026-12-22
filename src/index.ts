@@ -21,11 +21,8 @@ export type {
 	SaveReviewedGoalOptions,
 } from "./commands.js";
 export {
-	createGoalCompaction,
-	createGoalContextMessage,
 	createGoalContinuationState,
 	DEFAULT_GOAL_CONTINUATION_MAX_TURNS,
-	filterGoalContextMessages,
 	finishRunningGoalContinuation,
 	GOAL_CONTINUATION_CUSTOM_TYPE,
 	maybeQueueGoalContinuation,
@@ -34,13 +31,11 @@ export {
 	stopGoalContinuation,
 } from "./runtime.js";
 export {
-	compactGoalDetails,
 	escapeXml,
 	GOAL_CONTEXT_CUSTOM_TYPE,
-	renderCompactGoalSummary,
 	renderContinuationPrompt,
 	renderGoalAgentDraftingPrompt,
-	renderGoalContext,
+	renderGoalSystemPromptSection,
 	renderGoalStartPrompt,
 } from "./prompts.js";
 export { preparePlainGoalDraft } from "./goal-prep.js";
