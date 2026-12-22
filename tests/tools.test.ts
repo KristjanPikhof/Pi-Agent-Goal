@@ -216,9 +216,12 @@ describe("goal tool execution", () => {
 			onReview,
 		);
 
-		expect(ui.select).toHaveBeenCalledWith("Review generated goal proposal", ["Start", "Edit", "Cancel"], {
-			signal: undefined,
-		});
+		expect(ui.select).toHaveBeenCalledWith(
+			expect.stringContaining("Start saves this goal and begins work"),
+			["Start", "Edit", "Cancel"],
+			{ signal: undefined },
+		);
+		expect(ui.select.mock.calls[0]).toContainEqual(expect.stringContaining("Source paths: docs/prd.md"));
 		expect(latestGoalEntry(branch).action).toBe("create");
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Ship reviewed goal",
@@ -241,9 +244,10 @@ describe("goal tool execution", () => {
 	it("propose_goal_draft supports Edit review and retries invalid edits", async () => {
 		const { pi, ctx, branch, ui } = createHarness();
 		const onReview = vi.fn();
-		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
+		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
 		ui.editor
 			.mockResolvedValueOnce("# Acceptance criteria\n- missing objective")
+			.mockResolvedValueOnce("# Objective\nEdited goal\n\n# Acceptance criteria")
 			.mockResolvedValueOnce("# Objective\nEdited goal\n\n# Acceptance criteria\n- edited criterion");
 
 		const result = await executeProposeGoalDraft(
@@ -253,8 +257,18 @@ describe("goal tool execution", () => {
 			onReview,
 		);
 
-		expect(ui.notify).toHaveBeenCalledWith("Goal draft must include a non-empty Objective section.", "error");
-		expect(ui.editor).toHaveBeenCalledTimes(2);
+		expect(ui.editor).toHaveBeenCalledTimes(3);
+		expect(ui.editor).toHaveBeenNthCalledWith(
+			2,
+			"Goal draft must include a non-empty Objective section.",
+			"# Acceptance criteria\n- missing objective",
+		);
+		expect(ui.editor).toHaveBeenLastCalledWith(
+			expect.stringContaining("acceptance criterion"),
+			"# Objective\nEdited goal\n\n# Acceptance criteria",
+		);
+		expect(ui.notify).not.toHaveBeenCalled();
+		expect(ui.select).toHaveBeenCalledTimes(2);
 		expect(ui.select).toHaveBeenLastCalledWith(
 			expect.stringContaining("- edited criterion"),
 			["Start", "Edit", "Cancel"],
@@ -266,6 +280,19 @@ describe("goal tool execution", () => {
 		});
 		expect(onReview).toHaveBeenLastCalledWith(latestGoalEntry(branch).state?.goalId);
 		expect(result.details).toMatchObject({ status: "saved", startRequested: true });
+	});
+
+	it("returns to the last valid proposal when the user abandons an invalid edit", async () => {
+		const { pi, ctx, branch, ui } = createHarness();
+		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Cancel");
+		ui.editor.mockResolvedValueOnce("Edited without checks").mockResolvedValueOnce(undefined);
+		await executeProposeGoalDraft({ objective: "Initial", acceptanceCriteria: ["Check"] }, ctx, pi, vi.fn());
+		expect(ui.select).toHaveBeenLastCalledWith(
+			expect.stringContaining("# Objective\nInitial"),
+			["Start", "Edit", "Cancel"],
+			expect.anything(),
+		);
+		expect(branch).toHaveLength(0);
 	});
 
 	it("propose_goal_draft cancellation and no-UI policy do not save", async () => {
@@ -355,7 +382,7 @@ describe("goal tool execution", () => {
 		const { pi, ctx, branch, ui } = createHarness();
 		await expect(
 			executeProposeGoalDraft({ objective: "   ", acceptanceCriteria: [" "] }, ctx, pi, vi.fn()),
-		).rejects.toMatchObject({ message: "Goal draft objective is required.", code: "invalid_objective" });
+		).rejects.toMatchObject({ message: "Goal objective must be non-empty.", code: "invalid_objective" });
 		expect(branch).toHaveLength(0);
 		expect(ui.select).not.toHaveBeenCalled();
 	});

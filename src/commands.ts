@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { GoalDraftProposal } from "./goal-prep.js";
+import { normalizeProposal, type GoalDraftProposal } from "./goal-prep.js";
 import { importGoalSources, parseEditableGoalDraft, renderEditableGoalDraft } from "./import.js";
 import { renderGoalAgentDraftingPrompt, renderGoalStartPrompt } from "./prompts.js";
 import { loadGoalState, saveGoalState, validateObjective } from "./state.js";
@@ -600,26 +600,37 @@ export async function reviewGoalProposal(
 	ctx: GoalWorkflowContext,
 	initialProposal: GoalDraftProposal,
 	signal?: AbortSignal,
+	sourcePaths: string[] = [],
 ): Promise<GoalDraftProposal | null> {
 	let proposal = initialProposal;
 
 	while (true) {
 		signal?.throwIfAborted();
-		const title =
-			proposal === initialProposal
-				? "Review generated goal proposal"
-				: `Review edited goal proposal\n${renderEditableGoalDraft(proposal)}`;
-		const choice = await ctx.ui.select?.(title, ["Start", "Edit", "Cancel"], { signal });
+		// Pi's TUI already shows the original tool arguments above the selector.
+		const lines = [];
+		if (proposal !== initialProposal || ctx.mode !== "tui") {
+			lines.push(renderEditableGoalDraft(proposal));
+			if (sourcePaths.length) lines.push(`Source paths: ${sourcePaths.join(", ")}`);
+		}
+		lines.push("Check the outcome and constraints. Start saves this goal and begins work.");
+		const choice = await ctx.ui.select?.(lines.join("\n"), ["Start", "Edit", "Cancel"], { signal });
 		if (choice === "Start") return proposal;
 		if (choice === "Cancel" || choice === undefined) return null;
 		if (choice !== "Edit") continue;
 
-		const edited = await ctx.ui.editor("Edit goal proposal", renderEditableGoalDraft(proposal));
-		if (edited === undefined) continue;
-		try {
-			proposal = parseEditableGoalDraft(edited);
-		} catch (error) {
-			ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+		let text = renderEditableGoalDraft(proposal);
+		let title = "Edit goal proposal";
+		while (true) {
+			signal?.throwIfAborted();
+			const edited = await ctx.ui.editor(title, text);
+			if (edited === undefined) break;
+			try {
+				proposal = normalizeProposal(parseEditableGoalDraft(edited));
+				break;
+			} catch (error) {
+				title = error instanceof Error ? error.message : String(error);
+				text = edited;
+			}
 		}
 	}
 }

@@ -1,4 +1,5 @@
 import { renderGoalProposalPrompt } from "./prompts.js";
+import { validateObjective } from "./state.js";
 
 export interface GoalDraftProposal {
 	objective: string;
@@ -35,9 +36,10 @@ export async function preparePlainGoalDraft(
 	}
 
 	try {
-		const generated = normalizeGeneratedProposal(await generate(prompt, { objective }));
-		if (!generated) throw new Error("Goal proposal generator returned no usable proposal.");
-		return { proposal: generated, prompt };
+		const generated = await generate(prompt, { objective });
+		const parsed: unknown = typeof generated === "string" ? JSON.parse(generated) : generated;
+		if (!isProposal(parsed)) throw new Error("Invalid goal proposal.");
+		return { proposal: normalizeProposal(parsed), prompt };
 	} catch {
 		return {
 			proposal: fallback,
@@ -47,29 +49,35 @@ export async function preparePlainGoalDraft(
 	}
 }
 
-function normalizeGeneratedProposal(value: GoalDraftProposal | string | undefined): GoalDraftProposal | null {
-	const parsed = typeof value === "string" ? parseJsonObject(value) : value;
-	if (!isRecord(parsed)) return null;
-	if (typeof parsed.objective !== "string") return null;
-	if (!Array.isArray(parsed.acceptanceCriteria)) return null;
-	if (!parsed.acceptanceCriteria.every((item) => typeof item === "string")) return null;
-
-	const objective = parsed.objective.trim();
-	const acceptanceCriteria = parsed.acceptanceCriteria
-		.map((item) => item.trim())
-		.filter((item) => item.length > 0);
-	if (!objective || !acceptanceCriteria.length) return null;
+export function normalizeProposal(proposal: GoalDraftProposal): GoalDraftProposal {
+	let objective: string;
+	try {
+		objective = validateObjective(proposal.objective);
+	} catch (error) {
+		if (error instanceof Error) Object.assign(error, { code: "invalid_objective" });
+		throw error;
+	}
+	const acceptanceCriteria = normalizeStringList(proposal.acceptanceCriteria);
+	if (!acceptanceCriteria.length) {
+		throw Object.assign(new Error("Add at least one non-empty acceptance criterion."), {
+			code: "invalid_acceptance_criteria",
+		});
+	}
 	return { objective, acceptanceCriteria };
 }
 
-function parseJsonObject(value: string): unknown {
-	try {
-		return JSON.parse(value);
-	} catch {
-		return undefined;
-	}
+export function normalizeStringList(values?: string[]): string[] {
+	return [...new Set((values ?? []).map((item) => item.trim()).filter(Boolean))];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
+function isProposal(value: unknown): value is GoalDraftProposal {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"objective" in value &&
+		typeof value.objective === "string" &&
+		"acceptanceCriteria" in value &&
+		Array.isArray(value.acceptanceCriteria) &&
+		value.acceptanceCriteria.every((item) => typeof item === "string")
+	);
 }

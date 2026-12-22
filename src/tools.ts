@@ -7,10 +7,10 @@ import {
 	saveReviewedGoal,
 	type GoalWorkflowContext,
 } from "./commands.js";
-import { loadGoalState, saveGoalState, validateObjective } from "./state.js";
+import { normalizeProposal, normalizeStringList } from "./goal-prep.js";
+import { loadGoalState, saveGoalState } from "./state.js";
 import { applyGoalUi, renderGoalStatus } from "./ui.js";
 
-import type { GoalDraftProposal } from "./goal-prep.js";
 import type { GoalProgress, GoalSourceDoc, GoalState } from "./types.js";
 
 export const getGoalParams = Type.Object({}, { additionalProperties: false });
@@ -312,7 +312,7 @@ export async function executeProposeGoalDraft(
 	// A declined or failed review must not restart the previous goal.
 	onDraftReview();
 	signal?.throwIfAborted();
-	const proposal = normalizeProposal(params, "generated");
+	const proposal = normalizeProposal(params);
 	const sourcePaths = normalizeStringList(params.sourcePaths);
 	const draftId = params.draftId?.trim() || undefined;
 	const commandId = params.commandId?.trim() || undefined;
@@ -334,19 +334,18 @@ export async function executeProposeGoalDraft(
 	const current = loadGoalState(workflow);
 	const action = await confirmGoalReplacement(workflow, current, false, proposal.objective, signal);
 	if (!action) return cancelledDraft(current, "replacement_not_confirmed");
-	const review = await reviewGoalProposal(workflow, proposal, signal);
+	const review = await reviewGoalProposal(workflow, proposal, signal, sourcePaths);
 	if (!review) return cancelledDraft(current, "user_cancelled");
-	const reviewed = normalizeProposal(review, "reviewed");
 
 	signal?.throwIfAborted();
 	const next = saveReviewedGoal(pi, workflow, {
 		current,
-		proposal: reviewed,
+		proposal: review,
 		action,
 		sourceDocs: sourceDocsFromPaths(sourcePaths),
 	});
 	if (!next) {
-		throw goalToolError("Goal changed before saving. No goal was saved.", "stale_goal");
+		throw Object.assign(new Error("Goal changed before saving. No goal was saved."), { code: "stale_goal" });
 	}
 
 	onDraftReview(next.goalId);
@@ -497,10 +496,6 @@ function refusalResult(message: string, code: string, goal?: GoalState): GoalToo
 	};
 }
 
-function goalToolError(message: string, code: string): Error {
-	return Object.assign(new Error(message), { code });
-}
-
 function isSuccessfulGoalToolText(text: string): boolean {
 	return /^(Created goal:|Saved goal draft|Goal progress updated|Goal complete\.)/.test(text);
 }
@@ -553,32 +548,6 @@ function cancelledDraft(
 		details: { status: "cancelled", reason, goal },
 		terminate: true,
 	};
-}
-
-function normalizeProposal(proposal: GoalDraftProposal, stage: "generated" | "reviewed"): GoalDraftProposal {
-	let objective: string;
-	try {
-		objective = validateObjective(proposal.objective);
-	} catch {
-		throw goalToolError(
-			stage === "generated" ? "Goal draft objective is required." : "Edited goal objective is required.",
-			"invalid_objective",
-		);
-	}
-	const acceptanceCriteria = normalizeStringList(proposal.acceptanceCriteria);
-	if (acceptanceCriteria.length === 0) {
-		throw goalToolError(
-			stage === "generated"
-				? "Goal draft must include at least one non-empty acceptance criterion."
-				: "Edited goal draft must include at least one acceptance criterion.",
-			"invalid_acceptance_criteria",
-		);
-	}
-	return { objective, acceptanceCriteria };
-}
-
-function normalizeStringList(values?: string[]): string[] {
-	return [...new Set((values ?? []).map((item) => item.trim()).filter((item) => item.length > 0))];
 }
 
 function sourceDocsFromPaths(paths?: string[]): GoalSourceDoc[] {
