@@ -49,6 +49,7 @@ async function runPackageSmoke() {
 		"src/state.ts",
 		"src/import.ts",
 		"docs/README.md",
+		"docs/CHANGELOG.md",
 		"docs/setup.md",
 		"docs/implementation.md",
 		"docs/acceptance-criteria.md",
@@ -93,6 +94,13 @@ async function smokeInstalledPackage(tarballPath, pack, piVersion, piTuiVersion)
 
 	const installedPackageJsonPath = join(installDir, "node_modules", "pi-agent-goal", "package.json");
 	const installedPackageJson = JSON.parse(await readFile(installedPackageJsonPath, "utf8"));
+	const changelog = await readFile(
+		join(dirname(installedPackageJsonPath), installedPackageJson.pi.changelogPath),
+		"utf8",
+	);
+	if (!changelog.includes(`## [${installedPackageJson.version}]`)) {
+		throw new Error(`Missing changelog entry for ${installedPackageJson.version}`);
+	}
 	const entry = installedPackageJson.exports?.["."] ?? installedPackageJson.main;
 	if (entry !== "./extensions/index.ts") {
 		throw new Error(`Package smoke failed. Unexpected package entry: ${entry}`);
