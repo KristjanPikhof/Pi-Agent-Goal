@@ -443,6 +443,34 @@ describe("Pi SDK goal lifecycle", () => {
 		expect(provider.state.callCount).toBe(3);
 	});
 
+	it.each([false, true])("waits on a saved blocker (automatic: %s)", async (automatic) => {
+		const { session, provider, sessionManager } = await openSession({ continuation: true });
+		const progress = (blocked: string[]) =>
+			reply(fauxToolCall("update_goal_progress", { blocked }), { stopReason: "toolUse" });
+		provider.setResponses([
+			...(automatic ? [reply("Checked the first section")] : []),
+			progress(["Need the API spec"]),
+			reply("Please supply the API spec."),
+			reply("Unexpected continuation"),
+		]);
+		await session.prompt("Compare the docs");
+		expect(session.getLastAssistantText()).toBe("Please supply the API spec.");
+		expect(loadGoalState({ sessionManager })?.progress.blocked).toEqual(["Need the API spec"]);
+		let prompt = "";
+		provider.setResponses([
+			(ctx) => {
+				prompt = getCurrentSystemPrompt(ctx.messages);
+				return progress([]);
+			},
+			reply("Spec received"),
+			reply("Resumed comparison"),
+		]);
+		await session.prompt("Here is the spec");
+		expect(prompt).toContain("Blocked: Need the API spec");
+		expect(loadGoalState({ sessionManager })?.progress.blocked).toEqual([]);
+		expect(session.getLastAssistantText()).toBe("Resumed comparison");
+	});
+
 	it("stops after a continuation that saves the same progress again", async () => {
 		const { session, provider } = await openSession({ continuation: true });
 		provider.setResponses([

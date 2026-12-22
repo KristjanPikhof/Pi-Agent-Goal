@@ -55,6 +55,7 @@ export type GoalContinuationStopReason =
 	| "pending-messages"
 	| "stale-goal"
 	| "duplicate-queue"
+	| "blocked"
 	| "no-progress"
 	| "max-turns"
 	| "error"
@@ -226,6 +227,7 @@ export async function maybeQueueGoalContinuation(
 	const rechecked = loadGoalState(ctx);
 	if (!isActiveGoal(rechecked) || rechecked.goalId !== goal.goalId)
 		return stopDecision("stale-goal", goal.goalId);
+	if (rechecked.progress.blocked.length) return stopDecision("blocked", goal.goalId);
 
 	state.queuedGoalId = goal.goalId;
 	recordGoalContinuation(api, { action: "queued", goalId: goal.goalId, at: now, turnCount });
@@ -248,6 +250,11 @@ export function startQueuedGoalContinuation(
 	const goal = loadGoalState(ctx);
 	if (!isActiveGoal(goal) || goal.goalId !== goalId) {
 		stopGoalContinuation(api, state, "stale-goal", now);
+		updateContinuationStatus(ctx, state);
+		return;
+	}
+	if (goal.progress.blocked.length) {
+		stopGoalContinuation(api, state, "blocked", now);
 		updateContinuationStatus(ctx, state);
 		return;
 	}
@@ -274,6 +281,7 @@ export function finishRunningGoalContinuation(
 	const goal = loadGoalState(ctx);
 	let reason: GoalContinuationStopReason | undefined;
 	if (!isActiveGoal(goal) || goal.goalId !== goalId) reason = "stale-goal";
+	else if (goal.progress.blocked.length) reason = "blocked";
 	else if (isDeepStrictEqual(state.progressAtStart, goal.progress)) reason = "no-progress";
 	else if (turnCount >= getMaxContinuationTurns(api)) reason = "max-turns";
 
