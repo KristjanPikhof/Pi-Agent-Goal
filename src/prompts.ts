@@ -4,7 +4,7 @@ export const GOAL_CONTEXT_CUSTOM_TYPE = "goal-context";
 export const GOAL_SYSTEM_PROMPT_SECTION = "goal";
 const GOAL_DRAFT_INTRO = "You are drafting a /goal for user review.";
 const DRAFT_FIELDS = [
-	"objective: Keep the user's wording for the requested result, constraints and exclusions. A review alone authorizes no edits.",
+	'objective: Keep the user\'s wording for the requested result, constraints and exclusions. Keep explicit limits like "Do not edit files" in the objective.',
 	"acceptanceCriteria: Give at least one observable check. Cover every requested outcome and constraint. For reviews, report findings or state that none were found.",
 	"Name decisions that need confirmation. Do not invent targets, deadlines or extra work.",
 	'Example: {"objective":"Improve startup speed","acceptanceCriteria":["Startup takes less time than before under the same conditions."]}',
@@ -47,7 +47,7 @@ export function renderGoalAgentDraftingPrompt(
 		"<goal_request>",
 		escapeXml(plainObjective),
 		"</goal_request>",
-		"For improvements without a target, compare against current behavior without adding numbers.",
+		"Check every constraint is present and include at least one acceptance criterion. For improvements, compare the same measure to the baseline. Do not invent numbers.",
 	]
 		.filter((line): line is string => line !== undefined)
 		.join("\n");

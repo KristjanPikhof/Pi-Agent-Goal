@@ -50,7 +50,8 @@ describe("goal prompt rendering", () => {
 		expect(prompt).toContain("Do not reply in prose, call other tools or begin work");
 		expect(prompt).toContain("Only the user choosing Start");
 		expect(prompt).toContain("pass startImmediately: true");
-		expect(prompt).toContain("A review alone authorizes no edits");
+		expect(prompt).toContain('Keep explicit limits like "Do not edit files" in the objective');
+		expect(prompt).toContain("report findings or state that none were found");
 		expect(prompt).toContain(
 			"<goal_request>\nReview the deep branch and flag risks, no fixes yet\n</goal_request>",
 		);
