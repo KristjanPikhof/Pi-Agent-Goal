@@ -14,7 +14,7 @@ export const GOAL_USAGE = [
 	"  /goal clear [--yes]        Clear the current goal",
 	"  /goal complete [--yes]     Mark the current goal complete",
 	"",
-	"Interactive mode: review, edit, or cancel the drafted objective and acceptance criteria before starting.",
+	"Interactive mode: review the objective, source paths and acceptance criteria. Choose Start, Edit or Cancel.",
 	"Non-interactive mode: plain drafts still need review. Use /goal import <path> --yes --start or /goal resume --start.",
 ].join("\n");
 

@@ -1,6 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { normalizeProposal, type GoalDraftProposal } from "./goal-prep.js";
-import { importGoalSources, parseEditableGoalDraft, renderEditableGoalDraft } from "./import.js";
+import {
+	importGoalSources,
+	parseEditableGoalDraft,
+	renderEditableGoalDraft,
+	type EditableGoalDraft,
+} from "./import.js";
 import { renderGoalAgentDraftingPrompt, renderGoalStartPrompt } from "./prompts.js";
 import { loadGoalState, saveGoalState, validateObjective } from "./state.js";
 import {
@@ -606,10 +611,9 @@ async function confirmThenMutate(
 
 export async function reviewGoalProposal(
 	ctx: GoalWorkflowContext,
-	initialProposal: GoalDraftProposal,
+	initialProposal: EditableGoalDraft,
 	signal?: AbortSignal,
-	sourcePaths: string[] = [],
-): Promise<GoalDraftProposal | null> {
+): Promise<EditableGoalDraft | null> {
 	let proposal = initialProposal;
 
 	while (true) {
@@ -618,9 +622,8 @@ export async function reviewGoalProposal(
 		const lines = [];
 		if (proposal !== initialProposal || ctx.mode !== "tui") {
 			lines.push(renderEditableGoalDraft(proposal));
-			if (sourcePaths.length) lines.push(`Source paths: ${sourcePaths.join(", ")}`);
 		}
-		lines.push("Check the outcome and constraints. Start saves this goal and begins work.");
+		lines.push("Check the outcome, constraints and source paths. Start saves this goal and begins work.");
 		const choice = await ctx.ui.select?.(lines.join("\n"), ["Start", "Edit", "Cancel"], { signal });
 		if (choice === "Start") return proposal;
 		if (choice === "Cancel" || choice === undefined) return null;
@@ -633,7 +636,8 @@ export async function reviewGoalProposal(
 			const edited = await ctx.ui.editor(title, text);
 			if (edited === undefined) break;
 			try {
-				proposal = normalizeProposal(parseEditableGoalDraft(edited));
+				const draft = parseEditableGoalDraft(edited);
+				proposal = { ...normalizeProposal(draft), sourcePaths: draft.sourcePaths ?? [] };
 				break;
 			} catch (error) {
 				title = error instanceof Error ? error.message : String(error);

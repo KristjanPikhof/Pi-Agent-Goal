@@ -221,7 +221,7 @@ describe("goal tool execution", () => {
 			["Start", "Edit", "Cancel"],
 			{ signal: undefined },
 		);
-		expect(ui.select.mock.calls[0]).toContainEqual(expect.stringContaining("Source paths: docs/prd.md"));
+		expect(ui.select.mock.calls[0]).toContainEqual(expect.stringContaining("# Source paths\n- docs/prd.md"));
 		expect(latestGoalEntry(branch).action).toBe("create");
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Ship reviewed goal",
@@ -280,6 +280,28 @@ describe("goal tool execution", () => {
 		});
 		expect(onReview).toHaveBeenLastCalledWith(latestGoalEntry(branch).state?.goalId);
 		expect(result.details).toMatchObject({ status: "saved", startRequested: true });
+	});
+
+	it.each([
+		{ initial: [], edited: ["docs/plan  one.md", "docs/api.md"] },
+		{ initial: ["guess.md"], edited: [] },
+		{ initial: ["wrong.md"], edited: ["team notes; final.md"] },
+	])("saves only the reviewed source paths: $edited", async ({ initial, edited }) => {
+		const { pi, ctx, ui, branch } = createHarness();
+		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
+		const paths = edited.map((path) => `- ${path}`).join("\n");
+		ui.editor.mockResolvedValueOnce(
+			`# Objective\nReview\n# Source paths\n${paths}\n# Acceptance criteria\n- Report`,
+		);
+		await executeProposeGoalDraft(
+			{ objective: "Review", acceptanceCriteria: ["Report"], sourcePaths: initial },
+			ctx,
+			pi,
+			vi.fn(),
+		);
+		expect(ui.editor).toHaveBeenCalledWith("Edit goal proposal", expect.stringContaining("# Source paths"));
+		expect(ui.select.mock.calls[1]).toContainEqual(expect.stringContaining(`# Source paths\n${paths}`));
+		expect(latestGoalEntry(branch).state?.sourceDocs.map((doc) => doc.path)).toEqual(edited);
 	});
 
 	it("returns to the last valid proposal when the user abandons an invalid edit", async () => {

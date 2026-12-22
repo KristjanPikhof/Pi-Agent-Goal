@@ -312,8 +312,7 @@ export async function executeProposeGoalDraft(
 	// A declined or failed review must not restart the previous goal.
 	onDraftReview();
 	signal?.throwIfAborted();
-	const proposal = normalizeProposal(params);
-	const sourcePaths = normalizeStringList(params.sourcePaths);
+	const proposal = { ...normalizeProposal(params), sourcePaths: normalizeStringList(params.sourcePaths) };
 	const draftId = params.draftId?.trim() || undefined;
 	const commandId = params.commandId?.trim() || undefined;
 
@@ -334,7 +333,7 @@ export async function executeProposeGoalDraft(
 	const current = loadGoalState(workflow);
 	const action = await confirmGoalReplacement(workflow, current, false, proposal.objective, signal);
 	if (!action) return cancelledDraft(current, "replacement_not_confirmed");
-	const review = await reviewGoalProposal(workflow, proposal, signal, sourcePaths);
+	const review = await reviewGoalProposal(workflow, proposal, signal);
 	if (!review) return cancelledDraft(current, "user_cancelled");
 
 	signal?.throwIfAborted();
@@ -342,7 +341,7 @@ export async function executeProposeGoalDraft(
 		current,
 		proposal: review,
 		action,
-		sourceDocs: sourceDocsFromPaths(sourcePaths),
+		sourceDocs: sourceDocsFromPaths(review.sourcePaths),
 	});
 	if (!next) {
 		throw Object.assign(new Error("Goal changed before saving. No goal was saved."), { code: "stale_goal" });
