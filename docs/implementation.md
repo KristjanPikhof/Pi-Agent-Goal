@@ -79,7 +79,7 @@ In non-interactive `-p` runs, `/goal <objective> --start` only queues this draft
 
 ## Import safety
 
-Quote the whole filename with single or double quotes to include literal flags: `/goal import "docs/plan --yes draft.md"`. This still requires confirmation. The parser preserves internal whitespace, Unicode spaces, and leading `-` and `@` characters. It passes the resulting path through the same workspace checks as unquoted input.
+Only separate, unquoted tokens count as flags. Both `/goal import "docs/plan --yes draft.md"` and `/goal import docs/plan" --yes draft".md` require confirmation. The parser preserves internal whitespace, Unicode spaces, and leading `-` and `@` characters. All paths go through the same workspace checks.
 
 `/goal import` accepts `.md`, `.markdown`, and `.txt` files. Directory import scans supported docs, skips generated/vendor directories, enforces file count and size limits, and fails on overflow instead of silently truncating.
 

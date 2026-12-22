@@ -184,20 +184,33 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 function parseImportCommand(args: string): ParsedGoalCommand {
 	const flags = new Set<string>();
 	let path = "";
-	// Split at directory boundaries too, so docs/"plan --start notes.md" stays literal.
-	for (const [, space, token] of args.matchAll(/(\s*)("[^"]*"?|'[^']*'?|[^\s/]*\/|\S+)/g)) {
-		if (space && RECOGNIZED_FLAGS.has(token)) {
-			flags.add(token);
-			continue;
-		}
-		if (path) path += space;
-		if (token.startsWith('"') || token.startsWith("'")) {
-			if (token.length < 2 || token.at(-1) !== token[0]) {
-				path = "";
-				break;
+	for (let i = 0; i < args.length; ) {
+		const separator = i;
+		while (i < args.length && /\s/.test(args[i])) i++;
+		const start = i;
+		let token = "";
+		while (i < args.length && !/\s/.test(args[i])) {
+			const char = args[i++];
+			if (char !== '"' && char !== "'") {
+				token += char;
+				continue;
 			}
-			path += token.slice(1, -1);
-		} else path += token;
+			const end = args.indexOf(char, i);
+			if (end === -1) {
+				// Preserve a lone apostrophe inside a word such as team's.
+				if (char === "'" && token && /\w/.test(args[i] ?? "")) {
+					token += char;
+					continue;
+				}
+				return { kind: "import", path: "", ...commandFlags(new Set()) };
+			}
+			token += args.slice(i, end);
+			i = end + 1;
+		}
+		// Only the entire unquoted token can grant approval or request a start.
+		const raw = args.slice(start, i);
+		if (RECOGNIZED_FLAGS.has(raw)) flags.add(raw);
+		else path += (path ? args.slice(separator, start) : "") + token;
 	}
 	return { kind: "import", path, ...commandFlags(flags) };
 }

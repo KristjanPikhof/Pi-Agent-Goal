@@ -193,6 +193,26 @@ describe("/goal import command", () => {
 			confirmed: true,
 			start: false,
 		});
+		expect(parseGoalCommand('import --yes"-plan.md"')).toMatchObject({
+			path: "--yes-plan.md",
+			confirmed: false,
+		});
+		expect(parseGoalCommand('import plan" --yes --start')).toMatchObject({
+			path: "",
+			confirmed: false,
+			start: false,
+		});
+	});
+
+	it("requires approval even when removing quoted flags would match a different file", async () => {
+		const cwd = await makeWorkspace();
+		const { pi, ctx, branch } = createHarness(cwd, { hasUI: false });
+		await writeFile(path.join(cwd, "team --yes --start notes.md"), prd);
+		await writeFile(path.join(cwd, "team' notes'.md"), prd);
+		await handleGoalCommand(pi, "import team' --yes --start notes'.md", ctx);
+		expect(branch).toHaveLength(0);
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("requires --yes"), "error");
 	});
 
 	it.each([
@@ -200,6 +220,8 @@ describe("/goal import command", () => {
 		["import -y @team  plan.md", "@team  plan.md"],
 		['import "@work  --start --replace plan.md" --yes', "@work  --start --replace plan.md"],
 		["import --yes ' leading space.md'", " leading space.md"],
+		['import @team" --start "draft.md --yes', "@team --start draft.md"],
+		["import team's draft.md --yes", "team's draft.md"],
 	])("imports the literal path in %s without starting", async (args, file) => {
 		const cwd = await makeWorkspace();
 		await writeFile(path.join(cwd, file), prd);
