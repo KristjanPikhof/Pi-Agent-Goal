@@ -64,9 +64,11 @@ If you issue a mutating command during a run, it suppresses the next automatic s
 
 ## Plain goal review
 
-Plain goal text is a drafting request. `renderGoalAgentDraftingPrompt` tells the model to call `propose_goal_draft` with a concise objective, concrete acceptance criteria, and any source paths the user named.
+Plain goal text is a drafting request. The command preserves internal spacing, line breaks and quoted examples when removing flags. `renderGoalAgentDraftingPrompt` asks for the requested outcome, explicit limits, observable acceptance criteria and literal source paths. A replacement draft includes the old goal for reference and asks the model to carry requirements forward only at the user's request.
 
-Saved state includes only the reviewed objective, acceptance criteria, and source docs. A short tool note can appear in result metadata, but it is not persisted unless the user puts it in the reviewed content.
+`normalizeProposal` validates both the tool proposal and each edit. It requires a valid objective and at least one nonblank criterion. An invalid edit reopens with the error and the user's text. Cancelling the editor restores the last valid proposal. Cancelling review leaves the saved goal untouched.
+
+Start saves only the approved objective, criteria and source paths. Each path becomes a `manual` reference without opening the file. The draft's optional `description` is never saved. After approval, `/goal edit` changes only the objective and criteria.
 
 In non-interactive `-p` runs, `/goal <objective> --start` only queues this draft/review path. For immediate non-interactive work, use:
 
@@ -95,7 +97,9 @@ Import extracts:
 
 Path checks are strict. Relative paths resolve inside the workspace first, then workspace and target are checked with `realpath`. Symlinks that escape the workspace are rejected for files and directories. Missing, unreadable, unsupported, binary, oversized, or out-of-workspace paths return clear errors. Imported docs are read-only inputs.
 
-Imports are deterministic. New docs merge by path, with the new hash and brief winning for the same path. Constraints and criteria dedupe. Existing objectives are not rewritten.
+Unless `--yes` skips confirmation, the preview shows the new or retained objective, source files, up to three incoming criteria and three constraints, counts of remaining items, risks and open questions, and any `--start` request. The preview limit does not affect what gets saved.
+
+Imports merge by path, with the new hash and brief winning for the same path. Constraints and criteria dedupe. Existing objectives are not rewritten.
 
 ## Model tools
 
@@ -104,8 +108,12 @@ Imports are deterministic. New docs merge by path, with the new hash and brief w
 | `get_goal`             | Read current state and source paths.                                                                                                                                                              |
 | `create_goal`          | Requires `explicit_request: true` and no existing goal. This is for already-approved persistence, not plain `/goal` drafting.                                                                     |
 | `propose_goal_draft`   | Requires objective and at least one acceptance criterion. Opens Start/Edit/Cancel review and saves only after Start. Returns `review_ui_unavailable` and saves nothing when review UI is missing. |
-| `complete_goal`        | Marks only the current active goal complete, with optional evidence. Rejects paused and already complete goals.                                                                                   |
-| `update_goal_progress` | Updates progress fields only on active goals. Cannot rewrite objective, source docs, constraints, or criteria.                                                                                    |
+| `complete_goal`        | Requires an active goal, nonblank evidence and no saved blockers. Returns the evidence so the model can give a final answer.                                                                      |
+| `update_goal_progress` | Replaces the supplied progress fields on an active goal. Omitted fields keep their values.                                                                                                        |
+
+The model must check the objective and each criterion. The extension checks that evidence contains text and records it in the completion event. It cannot verify the claims in that text. A successful `complete_goal` leaves the turn open for the final reply. Manual `/goal complete` requires an active goal and user confirmation or `--yes`.
+
+Progress lists replace the full saved list. Send all completed items in `done`, use `current: ""` to clear the current step, and send `blocked: []` after resolving the last blocker.
 
 Tool policy denials return soft refusals with `details.status: "refused"` and a reason such as `permission_denied`, `goal_exists`, `no_goal`, `goal_inactive`, or `already_complete`. Invalid schema data and unexpected runtime failures are hard errors.
 
@@ -115,7 +123,9 @@ Tool policy denials return soft refusals with `details.status: "refused"` and a 
 
 The runtime adds the `goal` system-prompt section for active goals. It skips paused, complete and cleared goals. It recognizes a draft when Pi starts the drafting prompt, so an input hook that consumes the request cannot affect the next run. Replacement drafts include the previous objective for reference and suppress automatic continuation, even if the model replies in prose.
 
-During drafting, the runtime blocks `create_goal`, `complete_goal` and `update_goal_progress`, including calls from Codemode. Pi executes every tool call in a batch, so the runtime also blocks duplicate proposals after the first review. Start and Cancel both end the decision for that run.
+The `tool_call` hook allows only `propose_goal_draft` during drafting. Pi can run an entire batch even if one call requests termination. The hook blocks other tools, including file writes and Codemode, before review and blocks every later call in the batch after review. The next run keeps Pi's normal tool selection.
+
+For active work, the prompt puts escaped goal data inside `<goal_context>` and instructions outside it. It asks the model to compare saved progress with current evidence, then work on an unmet requirement, record a blocker or finish with evidence. For a review, reporting findings satisfies the request even when issues remain. The user's latest request takes priority.
 
 The runtime still removes legacy `goal-context` messages from resumed sessions so old hidden entries cannot duplicate or override the current system section.
 
@@ -144,7 +154,7 @@ pi --no-extensions -e ./extensions/index.ts --goal-continuation --goal-continuat
 Continuation queues only when:
 
 - the flag is enabled,
-- the current branch has an active goal,
+- the current branch has an active goal with no saved blockers,
 - Pi is idle,
 - no pending user messages exist,
 - no continuation is already queued or running,
@@ -152,6 +162,8 @@ Continuation queues only when:
 - the goal ID still matches after re-read.
 
 `agent_before_settle` records the run outcome. At `agent_settled`, Pi has finished retries and queued work. The runtime checks for aborts separately because an aborted run can skip `agent_before_settle`. Only a completed run can schedule work.
+
+The runtime checks blockers before queuing, at the start of an automatic turn and when it ends. An explicit `/goal start` still works. Clearing blockers restores eligibility subject to the other checks.
 
 The runtime compares the progress fields at the start and end of each automatic turn. Saving the same values again stops continuation with `no-progress`. A change counts even if both updates have the same timestamp. Pi records scheduling decisions in `goal-continuation` custom entries.
 
@@ -163,7 +175,7 @@ The UI uses public Pi primitives and degrades cleanly:
 - TUI mode uses themed widget components and semantic theme tokens,
 - RPC, JSON, print, and older hosts get readable plain text/status output,
 - the active-goal widget stays compact and shows objective, criteria count, blockers, and current work,
-- `/goal status` carries detailed state,
+- `/goal status` lists blockers and relevant next actions for active goals and hides stale work on completed goals,
 - non-interactive errors name the next command or flag.
 
 No legacy footer status is rendered.
@@ -214,7 +226,7 @@ Each release also requires [terminal checks](acceptance-criteria.md#manual-sessi
 | Draft queued but no review appears     | The agent must call `propose_goal_draft`; a prose answer saves nothing.                                                                         |
 | `review_ui_unavailable`                | Use the Pi TUI review path or an explicitly approved `create_goal` request.                                                                     |
 | `/goal start` does not queue           | Confirm the goal exists, is active, and follow-up messaging is available.                                                                       |
-| Continuation does not queue            | Enable `--goal-continuation`, keep the goal active, wait for idle, and ensure no pending messages exist.                                        |
+| Continuation does not queue            | Enable `--goal-continuation`, check for saved blockers, keep the goal active and wait for idle with no pending messages.                        |
 | Goal appears branch-stale              | Run `/goal status`; branch `goal-state` entries are the source of truth.                                                                        |
 
 ## Future work

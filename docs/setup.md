@@ -44,10 +44,10 @@ With no saved goal, you should see command help.
 Interactive flow:
 
 ```text
-/goal Ship the onboarding cleanup
+/goal Fix CSV export so fields containing commas survive a round trip. Keep the existing API.
 ```
 
-Plain goal text asks the chat agent to call `propose_goal_draft`. The TUI review then offers Start, Edit, and Cancel. Start saves and queues one agent handoff. Edit opens a prefilled markdown editor. Cancel saves nothing.
+Check that the draft covers both the CSV round trip and the API constraint. Edit lets you correct the objective, source paths and acceptance criteria. Start saves the draft and queues one agent run. Cancel saves nothing.
 
 To start an already active goal:
 
