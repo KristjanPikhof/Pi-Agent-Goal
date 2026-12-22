@@ -4,8 +4,7 @@ import { Type, type Static } from "typebox";
 import {
 	confirmGoalReplacement,
 	reviewGoalProposal,
-	saveReviewedGoalAndOfferStart,
-	type GoalStartAPI,
+	saveReviewedGoal,
 	type GoalWorkflowContext,
 } from "./commands.js";
 import { loadGoalState, saveGoalState, validateObjective } from "./state.js";
@@ -109,7 +108,7 @@ export type GoalTheme = {
 	bold?: (text: string) => string;
 };
 
-export function registerGoalTools(pi: ExtensionAPI): void {
+export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId: string | null) => void): void {
 	pi.registerTool({
 		name: "get_goal",
 		label: "Get Goal",
@@ -168,8 +167,8 @@ export function registerGoalTools(pi: ExtensionAPI): void {
 		promptGuidelines: [...proposeGoalDraftPromptGuidelines],
 		executionMode: "sequential",
 		parameters: proposeGoalDraftParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			return executeProposeGoalDraft(params as ProposeGoalDraftToolInput, ctx as GoalToolContext, pi);
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			return executeProposeGoalDraft(params, ctx, pi, onDraftReview, signal);
 		},
 		renderCall: (args, theme) =>
 			new Text(formatProposeGoalDraftToolCall(args as ProposeGoalDraftToolInput, theme), 0, 0),
@@ -281,8 +280,12 @@ export function executeCreateGoal(
 export async function executeProposeGoalDraft(
 	params: ProposeGoalDraftToolInput,
 	ctx: GoalToolContext,
-	pi: Pick<ExtensionAPI, "appendEntry"> & Partial<GoalStartAPI>,
+	pi: Pick<ExtensionAPI, "appendEntry">,
+	onDraftReview: (goalId: string | null) => void,
+	signal?: AbortSignal,
 ): Promise<GoalToolResult> {
+	// A declined or failed review must not restart the previous goal.
+	onDraftReview(null);
 	const normalized = normalizeGoalDraftParams(params);
 	if (!normalized.ok) throw goalToolError(normalized.message, normalized.code);
 
@@ -326,30 +329,27 @@ export async function executeProposeGoalDraft(
 	const reviewed = normalizeReviewedProposal(review.proposal);
 	if (!reviewed.ok) throw goalToolError(reviewed.message, reviewed.code);
 
-	const next = await saveReviewedGoalAndOfferStart(
-		pi as ExtensionAPI & Partial<GoalStartAPI>,
-		ctx as GoalWorkflowContext,
-		{
-			current,
-			proposal: reviewed.proposal,
-			action,
-			start: true,
-			sourceDocs: sourceDocsFromPaths(normalized.sourcePaths),
-			successMessage:
-				action === "replace" ? "Goal draft accepted and replaced." : "Goal draft accepted and saved.",
-			staleMessage: "Goal changed before saving. Re-run /goal draft for the current goal.",
-		},
-	);
+	signal?.throwIfAborted();
+	const next = saveReviewedGoal(pi, ctx as GoalWorkflowContext, {
+		current,
+		proposal: reviewed.proposal,
+		action,
+		sourceDocs: sourceDocsFromPaths(normalized.sourcePaths),
+		successMessage:
+			action === "replace" ? "Goal draft accepted and replaced." : "Goal draft accepted and saved.",
+		staleMessage: "Goal changed before saving. Re-run /goal draft for the current goal.",
+	});
 	if (!next) {
 		throw goalToolError("Goal changed before saving. No goal was saved.", "stale_goal");
 	}
 
+	onDraftReview(next.goalId);
 	return {
 		content: [{ type: "text", text: `Saved goal draft and queued Start: ${next.objective}` }],
 		details: {
 			status: "saved",
 			action,
-			started: true,
+			startQueued: true,
 			goal: next,
 			draftId: normalized.draftId,
 			commandId: normalized.commandId,

@@ -69,7 +69,6 @@ export interface SaveReviewedGoalOptions {
 	current: GoalState | null;
 	proposal: GoalDraftProposal;
 	action: "create" | "replace";
-	start: boolean;
 	sourceDocs?: GoalSourceDoc[];
 	successMessage?: string;
 	staleMessage?: string;
@@ -343,11 +342,11 @@ export async function confirmGoalReplacement(
 	return "replace";
 }
 
-export async function saveReviewedGoalAndOfferStart(
-	api: ExtensionAPI & Partial<GoalStartAPI>,
+export function saveReviewedGoal(
+	api: Pick<ExtensionAPI, "appendEntry">,
 	ctx: GoalWorkflowContext,
 	options: SaveReviewedGoalOptions,
-): Promise<GoalState | null> {
+): GoalState | null {
 	const latest = loadGoalState(ctx);
 	if (options.current?.goalId !== latest?.goalId) {
 		ctx.ui.notify(options.staleMessage ?? "Goal changed before saving. Re-run the command.", "error");
@@ -373,7 +372,6 @@ export async function saveReviewedGoalAndOfferStart(
 		options.successMessage ?? (options.action === "replace" ? "Goal replaced." : "Goal created."),
 		"info",
 	);
-	if (next) await offerGoalStartHandoff(api, ctx, next.goalId, options.start);
 	return next;
 }
 

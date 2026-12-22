@@ -10,7 +10,7 @@ export {
 	parseGoalCommand,
 	registerGoalCommand,
 	reviewGoalProposal,
-	saveReviewedGoalAndOfferStart,
+	saveReviewedGoal,
 	startActiveGoal,
 } from "./commands.js";
 export type {
@@ -99,6 +99,6 @@ export type {
 
 export default function goalExtension(pi: ExtensionAPI): void {
 	registerGoalCommand(pi);
-	registerGoalTools(pi);
-	registerGoalRuntime(pi);
+	const onDraftReview = registerGoalRuntime(pi);
+	registerGoalTools(pi, onDraftReview);
 }

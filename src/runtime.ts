@@ -1,4 +1,5 @@
-import type { ExtensionAPI, InputEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentActivityOutcome, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { startActiveGoal } from "./commands.js";
 import { createGoalStateSnapshot, loadGoalState } from "./state.js";
 import { applyGoalUi, renderContinuationStatus } from "./ui.js";
 import {
@@ -64,6 +65,7 @@ export type GoalContinuationStopReason =
 	| "duplicate-queue"
 	| "no-progress"
 	| "max-turns"
+	| "error"
 	| "user-interrupt";
 
 export interface GoalContinuationState {
@@ -82,9 +84,12 @@ export interface GoalContinuationDecision {
 	goalId?: string;
 }
 
-export function registerGoalRuntime(pi: ExtensionAPI): void {
+export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) => void {
 	const api = pi as ExtensionAPI & ContinuationAPI;
 	const continuationState = createGoalContinuationState();
+	let outcome: AgentActivityOutcome | undefined;
+	// undefined: ordinary run; null: review without approval; string: approved goal.
+	let reviewedGoalId: string | null | undefined;
 
 	api.registerFlag?.("goal-continuation", {
 		description: "Opt in to automatic idle continuation for active /goal state",
@@ -119,11 +124,11 @@ export function registerGoalRuntime(pi: ExtensionAPI): void {
 	);
 
 	pi.on("input", async (event, ctx) => {
+		if (event.source === "extension") return;
+		if (reviewedGoalId) reviewedGoalId = null;
 		if (continuationState.queuedGoalId || continuationState.runningGoalId) {
-			if ((event as InputEvent).source !== "extension") {
-				stopGoalContinuation(api, continuationState, "user-interrupt");
-				updateContinuationStatus(ctx, continuationState);
-			}
+			stopGoalContinuation(api, continuationState, "user-interrupt");
+			updateContinuationStatus(ctx, continuationState);
 		}
 	});
 
@@ -131,8 +136,27 @@ export function registerGoalRuntime(pi: ExtensionAPI): void {
 		startQueuedGoalContinuation(api, continuationState, ctx);
 	});
 
-	pi.on("agent_settled", async (_event, ctx) => {
+	pi.on("agent_before_settle", (event) => {
+		outcome = event.outcome;
+	});
+
+	pi.on("agent_settled", async (event, ctx) => {
+		const goalId = reviewedGoalId;
+		reviewedGoalId = undefined;
+		const result = event.aborted ? "aborted" : outcome;
+		outcome = undefined;
+		if (!result) return;
+		if (result !== "completed") {
+			stopGoalContinuation(api, continuationState, result === "aborted" ? "user-interrupt" : "error");
+			updateContinuationStatus(ctx, continuationState);
+			return;
+		}
 		finishRunningGoalContinuation(api, continuationState, ctx);
+		if (goalId !== undefined) {
+			// A follow-up inside the drafting run would reuse its stale system prompt.
+			if (goalId && ctx.isIdle() && !ctx.hasPendingMessages()) await startActiveGoal(pi, ctx, goalId);
+			return;
+		}
 		await maybeQueueGoalContinuation(api, continuationState, ctx);
 	});
 
@@ -142,15 +166,21 @@ export function registerGoalRuntime(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		reviewedGoalId = undefined;
 		stopGoalContinuation(api, continuationState, "stale-goal");
 		updateContinuationStatus(ctx, continuationState);
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
+		reviewedGoalId = undefined;
 		stopGoalContinuation(api, continuationState, "stale-goal");
 		refreshGoalUi(ctx);
 		updateContinuationStatus(ctx, continuationState);
 	});
+
+	return (goalId) => {
+		reviewedGoalId = goalId;
+	};
 }
 
 export function createGoalContextMessage(goal: GoalState):
@@ -341,7 +371,7 @@ export function stopGoalContinuation(
 	reason: GoalContinuationStopReason,
 	now = Date.now(),
 ): void {
-	const goalId = state.runningGoalId ?? state.queuedGoalId ?? state.stoppedGoalId;
+	const goalId = state.runningGoalId ?? state.queuedGoalId;
 	state.queuedGoalId = undefined;
 	state.runningGoalId = undefined;
 	state.runningStartedAt = undefined;
