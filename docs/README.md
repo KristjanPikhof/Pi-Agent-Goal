@@ -1,41 +1,13 @@
-# Pi `/goal` docs
+# pi-agent-goal guides
 
-Start with the root [`README.md`](../README.md). It has the install path, command reference, model tools, autonomy behavior, known Codex gaps, and troubleshooting.
+New to `/goal`? [Install the extension and try your first goal](../README.md#try-your-first-goal). Then choose the guide for your task.
 
-Use these docs when you need more detail:
-
-| Doc                                                | Use it for                                                                                                                           |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| [`setup.md`](setup.md)                             | Install options, settings.json examples, one-off runs, and local checkout development.                                               |
-| [`CHANGELOG.md`](CHANGELOG.md)                     | Release notes shown by Pi after a package update.                                                                                    |
-| [`implementation.md`](implementation.md)           | Architecture reference for state, commands, import, tools, context, compaction, continuation, UI, and intentional Codex parity gaps. |
-| [`acceptance-criteria.md`](acceptance-criteria.md) | Release checklist, validation commands, automated coverage status, and manual TUI smoke checklist.                                   |
-
-## Release facts to keep true
-
-- Release version: `2026.12.22`.
-- Runtime: Node.js `>=22.19.0`.
-- Host peers: coding agent, TUI and TypeBox use `*`.
-- SDK and installed tarball checks: upstream Pi `1.11.0`.
-- Package contents: `extensions`, `src`, `README.md`, `docs`, and `LICENSE`.
-- Docs links: relative, so they work in GitHub and npm tarballs.
-
-## Shipped behavior
-
-- Branch-aware goal state stored in Pi session custom entries named `goal-state`.
-- `/goal` lifecycle for drafting, review, start, status, edit, pause, resume, complete, clear, and import.
-- Plain `/goal <objective>` asks the chat agent to draft through `propose_goal_draft`; Start/Edit/Cancel review runs before anything is saved.
-- Markdown/text PRD and docs-folder import with workspace realpath checks, symlink escape rejection, size/binary checks, generated/vendor ignores, and directory overflow errors.
-- Import creates a goal when none exists, then merges source docs, constraints, and criteria into an existing active goal without rewriting the objective.
-- Narrow model tools: `get_goal`, `create_goal`, `propose_goal_draft`, `complete_goal`, and `update_goal_progress`.
-- Pi handles conversation compaction. The extension restores the active goal from branch entries on the next run.
-- Compact active-goal widget, readable `/goal status`, actionable errors, and concise tool renderers.
-- Opt-in idle continuation behind `--goal-continuation`, finalized and scheduled from Pi's `agent_settled` event.
-
-## Verification
-
-Run the [validation commands](acceptance-criteria.md#validation-commands) and the [terminal checklist](acceptance-criteria.md#manual-session-lifecycle-smoke-checklist) for each release. See the [recorded results](acceptance-criteria.md#terminal-results-for-20261222) for Pi 1.11.0.
-
-## Future work
-
-Strict Codex compatibility is not part of this rollout. That includes app-server RPC compatibility, SQLite persistence, exact token/time accounting, and Codex's exact goal menu UI.
+| Task                                                             | Where to start                                                                                                           |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Install globally, per project, or from a local checkout          | [Setup](./setup.md)                                                                                                      |
+| Walk through drafting, PRD imports, branches, or headless runs   | [Workflows](./workflows.md)                                                                                              |
+| Look up `/goal` commands, flags, import limits, or model tools   | [Goal reference](./goal-reference.md)                                                                                    |
+| Enable and control opt-in automatic continuation                 | [Automatic continuation](./workflows.md#opt-in-to-automatic-continuation) and [guards](./goal-reference.md#continuation) |
+| Fix a rejected import, blocked goal, or missing review UI        | [Troubleshooting](./troubleshooting.md)                                                                                  |
+| See what changed in a release                                    | [Changelog](./CHANGELOG.md)                                                                                              |
+| Check compatibility, Codex gaps, or run tests and release checks | [Maintaining](./maintaining.md)                                                                                          |
