@@ -67,7 +67,7 @@ export interface SaveReviewedGoalOptions {
 	sourceDocs?: GoalSourceDoc[];
 }
 
-const CONTROL_COMMANDS = new Set([
+const CONTROL_COMMANDS = [
 	"status",
 	"edit",
 	"pause",
@@ -76,14 +76,14 @@ const CONTROL_COMMANDS = new Set([
 	"clear",
 	"complete",
 	"import",
-]);
+] as const;
 const RECOGNIZED_FLAGS = new Set(["--yes", "-y", "--replace", "--start"]);
 
 export function registerGoalCommand(pi: ExtensionAPI, onDraft?: () => void): void {
 	pi.registerCommand("goal", {
 		description: "Set or view the goal for a long-running task",
 		getArgumentCompletions: (prefix) => {
-			const items = [...CONTROL_COMMANDS].filter((command) => command.startsWith(prefix));
+			const items = CONTROL_COMMANDS.filter((command) => command.startsWith(prefix));
 			return items.length > 0 ? items.map((value) => ({ value, label: value })) : null;
 		},
 		handler: (args, ctx) => handleGoalCommand(pi, args, ctx, onDraft),
@@ -162,34 +162,25 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 	if (!trimmed) return { kind: "show", confirmed: false, replace: false, start: false };
 
 	const tokens = trimmed.split(/\s+/);
-	const [first = ""] = tokens;
-	if (first === "import") return parseImportCommand(trimmed.slice(first.length));
+	const kind = CONTROL_COMMANDS.find((command) => command === tokens[0]);
+	if (kind === "import") return parseImportCommand(trimmed.slice(kind.length));
 	const flags = new Set(tokens);
-	const confirmed = flags.has("--yes") || flags.has("-y");
-	const replace = flags.has("--replace");
-	const start = flags.has("--start");
-
-	if (first === "status") return { kind: "status", confirmed, replace, start };
-	if (first === "edit") return { kind: "edit", confirmed, replace, start };
-	if (first === "pause") return { kind: "pause", confirmed, replace, start };
-	if (first === "resume") return { kind: "resume", confirmed, replace, start };
-	if (first === "start") return { kind: "start", confirmed, replace, start: true };
-	if (first === "clear") return { kind: "clear", confirmed, replace, start };
-	if (first === "complete") return { kind: "complete", confirmed, replace, start };
+	if (kind === "start") flags.add("--start");
+	if (kind) return { kind, ...commandFlags(flags) };
 
 	const objective = tokens
 		.filter((token) => !RECOGNIZED_FLAGS.has(token))
 		.join(" ")
 		.trim();
-	return { kind: "create", objective, confirmed, replace, start };
+	return { kind: "create", objective, ...commandFlags(flags) };
 }
 
 function parseImportCommand(args: string): ParsedGoalCommand {
 	const flags = new Set<string>();
 	let path = "";
-	// Retain the original separators. Quoted text is always part of the filename.
-	for (const [, space, token] of args.matchAll(/(\s*)("[^"]*"?|'[^']*'?|\S+)/g)) {
-		if (RECOGNIZED_FLAGS.has(token)) {
+	// Split at directory boundaries too, so docs/"plan --start notes.md" stays literal.
+	for (const [, space, token] of args.matchAll(/(\s*)("[^"]*"?|'[^']*'?|[^\s/]*\/|\S+)/g)) {
+		if (space && RECOGNIZED_FLAGS.has(token)) {
 			flags.add(token);
 			continue;
 		}
@@ -202,9 +193,11 @@ function parseImportCommand(args: string): ParsedGoalCommand {
 			path += token.slice(1, -1);
 		} else path += token;
 	}
+	return { kind: "import", path, ...commandFlags(flags) };
+}
+
+function commandFlags(flags: Set<string>) {
 	return {
-		kind: "import",
-		path,
 		confirmed: flags.has("--yes") || flags.has("-y"),
 		replace: flags.has("--replace"),
 		start: flags.has("--start"),

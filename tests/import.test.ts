@@ -183,6 +183,18 @@ describe("goal import extraction", () => {
 });
 
 describe("/goal import command", () => {
+	it("treats only separate, unquoted tokens as flags", () => {
+		expect(parseGoalCommand('import "plan.md"--yes')).toMatchObject({
+			path: "plan.md--yes",
+			confirmed: false,
+		});
+		expect(parseGoalCommand(`import docs/'scope --start notes.md' --yes`)).toMatchObject({
+			path: "docs/scope --start notes.md",
+			confirmed: true,
+			start: false,
+		});
+	});
+
 	it.each([
 		["import -notes  draft\u202f1.md --yes", "-notes  draft\u202f1.md"],
 		["import -y @team  plan.md", "@team  plan.md"],
