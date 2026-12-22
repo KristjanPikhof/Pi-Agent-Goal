@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { preparePlainGoalDraft } from "../src/goal-prep.js";
 import {
 	isGoalDraftingPrompt,
+	renderContinuationPrompt,
 	renderGoalAgentDraftingPrompt,
 	renderGoalSystemPromptSection,
 	renderGoalStartPrompt,
@@ -109,9 +110,22 @@ describe("goal prompt rendering", () => {
 		expect(section).toContain("user-provided task data");
 		expect(section).toContain('<goal_context goal_id="goal-1">');
 		expect(section).toContain("Objective: Ship &lt;runtime&gt; &amp; preserve context");
-		expect(section).toContain(
-			"Do not change the objective, source documents, constraints, or acceptance criteria",
-		);
+		expect(section).toContain("Source briefs are references");
+		expect(section).toContain("unless the user confirms a change");
+		expect(section).toContain("</goal_context>\nFollow the user's latest request");
+		expect(section).toContain("findings are the result");
+	});
+
+	it("keeps decisions outside the saved data and covers partial, blocked and verified work", () => {
+		const [data, guidance] = renderGoalSystemPromptSection(goal()).split("</goal_context>");
+		expect(data).toContain("Done: state");
+		expect(data).toContain("Current work: runtime hooks");
+		expect(data).toContain("Blocked: none &lt;really&gt;");
+		expect(guidance).toContain("next unmet requirement");
+		expect(guidance).toContain("Record the blocker with update_goal_progress");
+		expect(guidance).toContain("blocked: []");
+		expect(guidance).toContain("objective and every criterion are verified");
+		expect(guidance).toContain("deliver the requested result");
 	});
 
 	it("renders a concise start handoff that points to the structured goal section", () => {
@@ -120,8 +134,12 @@ describe("goal prompt rendering", () => {
 		);
 
 		expect(prompt).toContain("Start working toward active goal goal-1 now.");
-		expect(prompt).toContain("goal system section as the source of truth");
+		expect(prompt).toContain("goal system section");
+		expect(prompt).toContain("until verified or blocked");
 		expect(prompt).not.toContain("Acceptance criteria:");
+		const continuation = renderContinuationPrompt(goal());
+		expect(continuation).toContain("one verifiable step");
+		expect(continuation).not.toContain("docs/prd.md");
 	});
 
 	it("renders intentional empty acceptance criteria copy in prompts", () => {
