@@ -160,7 +160,8 @@ describe("goal UI renderers", () => {
 
 	it("uses actionable usage and error copy", () => {
 		expect(GOAL_USAGE).toContain("/goal import <path> [--yes]");
-		expect(GOAL_USAGE).toContain("interactive UI can edit before start");
+		expect(GOAL_USAGE).toContain("/goal start");
+		expect(GOAL_USAGE).toContain("/goal resume [--start]");
 		expect(GOAL_USAGE).toContain("review, edit, or cancel the drafted objective and acceptance criteria");
 		expect(GOAL_USAGE).toContain("Non-interactive mode");
 		expect(noGoalMessage("pause")).toContain("Start one with /goal <objective>");

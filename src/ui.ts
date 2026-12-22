@@ -3,11 +3,13 @@ import type { GoalState, GoalStatus } from "./types.js";
 
 export const GOAL_USAGE = [
 	"Usage:",
-	"  /goal <objective>          Start a long-running goal; interactive UI can edit before start",
+	"  /goal <objective>          Draft a goal for review",
+	"  /goal start                Start work on the active goal once",
 	"  /goal status               Show expanded goal status",
-	"  /goal import <path> [--yes] Import a PRD/docs file or folder",
+	"  /goal import <path> [--yes] [--start]  Import a file or folder (quote paths containing flags)",
 	"  /goal edit                 Edit the objective (interactive UI only)",
-	"  /goal pause|resume         Pause or resume the active goal",
+	"  /goal pause                Pause the active goal",
+	"  /goal resume [--start]     Resume a paused goal",
 	"  /goal clear [--yes]        Clear the current goal",
 	"  /goal complete [--yes]     Mark the current goal complete",
 	"",
