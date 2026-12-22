@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -117,7 +117,7 @@ async function openSession({
 			reload: vi.fn(),
 		},
 	});
-	return { session, provider, ui, sessionManager };
+	return { session, provider, ui, sessionManager, cwd };
 }
 
 const draft = reply(
@@ -260,6 +260,25 @@ describe("Pi SDK goal lifecycle", () => {
 		await vi.waitFor(() => expect(provider.state.callCount).toBeGreaterThan(0));
 		await session.waitForIdle();
 		expect(loadGoalState({ sessionManager })).toEqual(original);
+	});
+
+	it.each(["Cancel", "Start"])("keeps file writes out of a draft batch through %s", async (choice) => {
+		const { session, provider, ui, cwd } = await openSession({ active: false });
+		ui.select.mockResolvedValueOnce(choice);
+		const write = (path: string) => fauxToolCall("write", { path, content: "written" });
+		provider.setResponses([
+			reply([write("before"), ...draft.content, write("after")], { stopReason: "toolUse" }),
+			reply(write("approved"), { stopReason: "toolUse" }),
+			reply("Done"),
+		]);
+		await session.prompt(renderGoalAgentDraftingPrompt("Write a file"));
+		expect(ui.select).toHaveBeenCalledOnce();
+		for (const name of ["before", "after"]) {
+			await expect(readFile(join(cwd, name))).rejects.toMatchObject({ code: "ENOENT" });
+		}
+		expect(session.getActiveToolNames()).toContain("write");
+		if (choice === "Start") expect(await readFile(join(cwd, "approved"), "utf8")).toBe("written");
+		else expect(provider.state.callCount).toBe(1);
 	});
 
 	it.each(["Cancel", "Start"])("honors the first %s when a reply includes two proposals", async (choice) => {

@@ -111,16 +111,15 @@ export function registerGoalRuntime(pi: ExtensionAPI) {
 	pi.on("tool_call", ({ toolName }) => {
 		if (!run.draft) return;
 		// Pi runs every call in a batch, even after a tool returns terminate: true.
-		if (toolName === "propose_goal_draft" && run.draft === "reviewed") {
-			return { block: true, terminate: true, reason: "This run already reviewed a goal proposal." };
-		}
-		if (["create_goal", "complete_goal", "update_goal_progress"].includes(toolName)) {
-			return {
-				block: true,
-				terminate: true,
-				reason: "Only propose_goal_draft can save a goal during review.",
-			};
-		}
+		if (run.draft === "requested" && toolName === "propose_goal_draft") return;
+		return {
+			block: true,
+			terminate: true,
+			reason:
+				run.draft === "reviewed"
+					? "This run already reviewed a goal proposal."
+					: "Only propose_goal_draft is allowed during /goal drafting.",
+		};
 	});
 
 	pi.on("context", (event) => {
