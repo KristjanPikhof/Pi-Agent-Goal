@@ -323,8 +323,10 @@ export async function executeProposeGoalDraft(
 	// A declined or failed review must not restart the previous goal.
 	onDraftReview();
 	signal?.throwIfAborted();
-	const normalized = normalizeGoalDraftParams(params);
-	if (!normalized.ok) throw goalToolError(normalized.message, normalized.code);
+	const proposal = normalizeProposal(params, "generated");
+	const sourcePaths = normalizeStringList(params.sourcePaths);
+	const draftId = params.draftId?.trim() || undefined;
+	const commandId = params.commandId?.trim() || undefined;
 
 	if (!ctx.hasUI || !ctx.ui?.select || !ctx.ui.editor) {
 		return {
@@ -339,40 +341,20 @@ export async function executeProposeGoalDraft(
 		};
 	}
 
-	const current = loadGoalState(ctx);
-	const action = await confirmGoalReplacement(
-		ctx as GoalWorkflowContext,
-		current,
-		false,
-		normalized.proposal.objective,
-		signal,
-	);
-	if (!action) {
-		return {
-			content: [{ type: "text", text: "Goal draft cancelled. No goal was saved." }],
-			details: { status: "cancelled", reason: "replacement_not_confirmed", goal: current },
-			terminate: true,
-		};
-	}
-
-	const review = await reviewGoalProposal(ctx as GoalWorkflowContext, normalized.proposal, signal);
-	if (!review) {
-		return {
-			content: [{ type: "text", text: "Goal draft cancelled. No goal was saved." }],
-			details: { status: "cancelled", reason: "user_cancelled", goal: current },
-			terminate: true,
-		};
-	}
-
-	const reviewed = normalizeReviewedProposal(review);
-	if (!reviewed.ok) throw goalToolError(reviewed.message, reviewed.code);
+	const workflow = ctx as GoalWorkflowContext;
+	const current = loadGoalState(workflow);
+	const action = await confirmGoalReplacement(workflow, current, false, proposal.objective, signal);
+	if (!action) return cancelledDraft(current, "replacement_not_confirmed");
+	const review = await reviewGoalProposal(workflow, proposal, signal);
+	if (!review) return cancelledDraft(current, "user_cancelled");
+	const reviewed = normalizeProposal(review, "reviewed");
 
 	signal?.throwIfAborted();
-	const next = saveReviewedGoal(pi, ctx as GoalWorkflowContext, {
+	const next = saveReviewedGoal(pi, workflow, {
 		current,
-		proposal: reviewed.proposal,
+		proposal: reviewed,
 		action,
-		sourceDocs: sourceDocsFromPaths(normalized.sourcePaths),
+		sourceDocs: sourceDocsFromPaths(sourcePaths),
 	});
 	if (!next) {
 		throw goalToolError("Goal changed before saving. No goal was saved.", "stale_goal");
@@ -386,8 +368,8 @@ export async function executeProposeGoalDraft(
 			action,
 			startRequested: true,
 			goal: next,
-			draftId: normalized.draftId,
-			commandId: normalized.commandId,
+			draftId,
+			commandId,
 		},
 		terminate: true,
 	};
@@ -555,58 +537,41 @@ function formatGoalProgressCallBody(input?: Partial<UpdateGoalProgressToolInput>
 	return undefined;
 }
 
-function normalizeGoalDraftParams(
-	params: ProposeGoalDraftToolInput,
-):
-	| { ok: true; proposal: GoalDraftProposal; sourcePaths?: string[]; draftId?: string; commandId?: string }
-	| { ok: false; code: string; message: string } {
-	const objective = safeValidateObjective(params.objective);
-	if (!objective)
-		return { ok: false, code: "invalid_objective", message: "Goal draft objective is required." };
-	const acceptanceCriteria = normalizeStringList(params.acceptanceCriteria);
-	if (acceptanceCriteria.length === 0) {
-		return {
-			ok: false,
-			code: "invalid_acceptance_criteria",
-			message: "Goal draft must include at least one non-empty acceptance criterion.",
-		};
-	}
+function cancelledDraft(
+	goal: GoalState | null,
+	reason: "replacement_not_confirmed" | "user_cancelled",
+): GoalToolResult {
 	return {
-		ok: true,
-		proposal: { objective, acceptanceCriteria },
-		sourcePaths: normalizeStringList(params.sourcePaths),
-		draftId: params.draftId?.trim() || undefined,
-		commandId: params.commandId?.trim() || undefined,
+		content: [{ type: "text", text: "Goal draft cancelled. No goal was saved." }],
+		details: { status: "cancelled", reason, goal },
+		terminate: true,
 	};
 }
 
-function normalizeReviewedProposal(
-	proposal: GoalDraftProposal,
-): { ok: true; proposal: GoalDraftProposal } | { ok: false; code: string; message: string } {
-	const objective = safeValidateObjective(proposal.objective);
-	if (!objective)
-		return { ok: false, code: "invalid_objective", message: "Edited goal objective is required." };
+function normalizeProposal(proposal: GoalDraftProposal, stage: "generated" | "reviewed"): GoalDraftProposal {
+	let objective: string;
+	try {
+		objective = validateObjective(proposal.objective);
+	} catch {
+		throw goalToolError(
+			stage === "generated" ? "Goal draft objective is required." : "Edited goal objective is required.",
+			"invalid_objective",
+		);
+	}
 	const acceptanceCriteria = normalizeStringList(proposal.acceptanceCriteria);
 	if (acceptanceCriteria.length === 0) {
-		return {
-			ok: false,
-			code: "invalid_acceptance_criteria",
-			message: "Edited goal draft must include at least one acceptance criterion.",
-		};
+		throw goalToolError(
+			stage === "generated"
+				? "Goal draft must include at least one non-empty acceptance criterion."
+				: "Edited goal draft must include at least one acceptance criterion.",
+			"invalid_acceptance_criteria",
+		);
 	}
-	return { ok: true, proposal: { objective, acceptanceCriteria } };
+	return { objective, acceptanceCriteria };
 }
 
 function normalizeStringList(values?: string[]): string[] {
 	return [...new Set((values ?? []).map((item) => item.trim()).filter((item) => item.length > 0))];
-}
-
-function safeValidateObjective(value: string): string | null {
-	try {
-		return validateObjective(value);
-	} catch {
-		return null;
-	}
 }
 
 function sourceDocsFromPaths(paths?: string[]): GoalSourceDoc[] {
