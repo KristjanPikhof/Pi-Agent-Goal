@@ -279,6 +279,8 @@ describe("/goal import command", () => {
 			"Create goal from import?",
 			expect.stringContaining("Ship goal import"),
 		);
+		expect(ctx.ui.confirm.mock.calls[0]).toContainEqual(expect.stringContaining("- Reads markdown PRDs."));
+		expect(ctx.ui.confirm.mock.calls[0]).toContainEqual(expect.stringContaining("- Stay inside workspace."));
 		expect(ctx.ui.confirm).toHaveBeenCalledWith(
 			"Start working on this goal now?",
 			"Ship goal import from docs.",
@@ -301,13 +303,28 @@ describe("/goal import command", () => {
 
 		await handleGoalCommand(pi, "import notes.md", ctx);
 
-		expect(ctx.ui.confirm).toHaveBeenCalledWith("Import docs into current goal?", expect.any(String));
+		expect(ctx.ui.confirm).toHaveBeenCalledWith(
+			"Import docs into current goal?",
+			expect.stringContaining("Keep objective: Original objective"),
+		);
 		expect(ctx.ui.confirm).toHaveBeenCalledWith("Start working on this goal now?", "Original objective");
 		expect(latestGoalEntry(branch).action).toBe("import-docs");
 		expect(latestGoalEntry(branch).state?.objective).toBe("Original objective");
 		expect(latestGoalEntry(branch).state?.sourceDocs).toEqual([
 			expect.objectContaining({ path: "notes.md" }),
 		]);
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+	});
+
+	it("bounds the import preview and explains --start before confirmation", async () => {
+		const cwd = await makeWorkspace();
+		const checks = Array.from({ length: 10 }, (_, i) => `- Check ${i + 1}`);
+		await writeFile(path.join(cwd, "many.md"), ["# Acceptance criteria", ...checks].join("\n"));
+		const { pi, ctx, branch } = createHarness(cwd, { confirm: false });
+		await handleGoalCommand(pi, "import many.md --start", ctx);
+		expect(ctx.ui.confirm.mock.calls[0]).toContainEqual(expect.stringContaining("7 more"));
+		expect(ctx.ui.confirm.mock.calls[0]).toContainEqual(expect.stringContaining("Start work after import"));
+		expect(branch).toHaveLength(0);
 		expect(pi.sendUserMessage).not.toHaveBeenCalled();
 	});
 

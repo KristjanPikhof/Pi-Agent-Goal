@@ -229,6 +229,13 @@ function commandFlags(flags: Set<string>) {
 	};
 }
 
+function previewImportItems(label: string, items: string[]): string[] {
+	const shown = items.slice(0, 3);
+	const lines = [`${label}: ${items.length}`, ...shown.map((item) => `- ${item}`)];
+	if (items.length > shown.length) lines.push(`- ${items.length - shown.length} more in the source docs`);
+	return lines;
+}
+
 function loadImportTarget(ctx: GoalCommandContext): GoalState | null {
 	const goal = loadGoalState(ctx);
 	if (goal && goal.status !== "active") {
@@ -259,12 +266,13 @@ async function importGoal(
 				return;
 			}
 			const summary = [
-				`Objective: ${objective}`,
+				current ? `Keep objective: ${current.objective}` : `Objective: ${objective}`,
 				`Source docs: ${paths}`,
-				`Acceptance criteria: ${acceptanceCriteria.length}`,
-				`Constraints: ${constraints.length}`,
+				...previewImportItems("Acceptance criteria", acceptanceCriteria),
+				...previewImportItems("Constraints", constraints),
 				`Risks: ${imported.risks.length}`,
 				`Open questions: ${imported.openQuestions.length}`,
+				...(parsed.start ? ["Start work after import: yes"] : []),
 			].join("\n");
 			const ok = await ctx.ui.confirm(
 				current ? "Import docs into current goal?" : "Create goal from import?",
