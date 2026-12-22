@@ -14,7 +14,6 @@ export {
 	startActiveGoal,
 } from "./commands.js";
 export type {
-	GoalProposalReviewResult,
 	GoalStartAPI,
 	GoalWorkflowContext,
 	ParsedGoalCommand,
@@ -93,7 +92,7 @@ export type {
 } from "./types.js";
 
 export default function goalExtension(pi: ExtensionAPI): void {
-	registerGoalCommand(pi);
 	const onDraftReview = registerGoalRuntime(pi);
+	registerGoalCommand(pi, () => onDraftReview(null));
 	registerGoalTools(pi, onDraftReview);
 }

@@ -362,7 +362,7 @@ export async function executeProposeGoalDraft(
 		};
 	}
 
-	const reviewed = normalizeReviewedProposal(review.proposal);
+	const reviewed = normalizeReviewedProposal(review);
 	if (!reviewed.ok) throw goalToolError(reviewed.message, reviewed.code);
 
 	signal?.throwIfAborted();

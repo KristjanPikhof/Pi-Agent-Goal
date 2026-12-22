@@ -60,11 +60,6 @@ export interface GoalStartAPI {
 	): unknown;
 }
 
-export interface GoalProposalReviewResult {
-	proposal: GoalDraftProposal;
-	start: boolean;
-}
-
 export interface SaveReviewedGoalOptions {
 	current: GoalState | null;
 	proposal: GoalDraftProposal;
@@ -86,14 +81,14 @@ const CONTROL_COMMANDS = new Set([
 ]);
 const RECOGNIZED_FLAGS = new Set(["--yes", "-y", "--replace", "--start"]);
 
-export function registerGoalCommand(pi: ExtensionAPI): void {
+export function registerGoalCommand(pi: ExtensionAPI, onDraft?: () => void): void {
 	pi.registerCommand("goal", {
 		description: "Set or view the goal for a long-running task",
 		getArgumentCompletions: (prefix) => {
 			const items = [...CONTROL_COMMANDS].filter((command) => command.startsWith(prefix));
 			return items.length > 0 ? items.map((value) => ({ value, label: value })) : null;
 		},
-		handler: async (args, ctx) => handleGoalCommand(pi, args, ctx as GoalCommandContext),
+		handler: (args, ctx) => handleGoalCommand(pi, args, ctx, onDraft),
 	});
 }
 
@@ -101,6 +96,7 @@ export async function handleGoalCommand(
 	pi: ExtensionAPI,
 	args: string,
 	ctx: GoalCommandContext,
+	onDraft?: () => void,
 ): Promise<void> {
 	const parsed = parseGoalCommand(args);
 
@@ -127,7 +123,7 @@ export async function handleGoalCommand(
 	try {
 		switch (parsed.kind) {
 			case "create":
-				await createOrReplaceGoal(pi, ctx, parsed, current);
+				await createOrReplaceGoal(pi, ctx, parsed, current, onDraft);
 				return;
 			case "start":
 				await startActiveGoal(pi, ctx, current?.goalId);
@@ -316,6 +312,7 @@ async function createOrReplaceGoal(
 	ctx: GoalCommandContext,
 	parsed: ParsedGoalCommand,
 	current: GoalState | null,
+	onDraft?: () => void,
 ): Promise<void> {
 	const objective = validateObjective(parsed.objective ?? "");
 	const action = await confirmGoalReplacement(ctx, current, parsed.replace, objective);
@@ -325,6 +322,8 @@ async function createOrReplaceGoal(
 		return;
 	}
 
+	// Suppress the old goal even if the model never calls the review tool.
+	onDraft?.();
 	pi.sendUserMessage(
 		renderGoalAgentDraftingPrompt(objective, {
 			start: parsed.start,
@@ -579,14 +578,13 @@ function updateGoalUi(ctx: GoalWorkflowContext, goal: GoalState | null): void {
 export async function reviewGoalProposal(
 	ctx: GoalWorkflowContext,
 	initialProposal: GoalDraftProposal,
-): Promise<GoalProposalReviewResult | null> {
+): Promise<GoalDraftProposal | null> {
 	let proposal = initialProposal;
 
 	while (true) {
 		const choice = await ctx.ui.select?.("Review generated goal proposal", ["Start", "Edit", "Cancel"]);
-		if (choice === "Start") return { proposal, start: true };
+		if (choice === "Start") return proposal;
 		if (choice === "Cancel" || choice === undefined) {
-			// Product decision for this lane: cancelling review does not persist the unsaved generated proposal.
 			ctx.ui.notify("Goal proposal cancelled; no goal was saved.", "info");
 			return null;
 		}

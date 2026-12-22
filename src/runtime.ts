@@ -61,7 +61,6 @@ export type GoalContinuationStopReason =
 export interface GoalContinuationState {
 	queuedGoalId?: string;
 	runningGoalId?: string;
-	runningStartedAt?: number;
 	runningGoalUpdatedAt?: number;
 	stoppedGoalId?: string;
 	stoppedReason?: GoalContinuationStopReason;
@@ -74,25 +73,31 @@ export interface GoalContinuationDecision {
 	goalId?: string;
 }
 
-export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) => void {
-	const api = pi as ExtensionAPI & ContinuationAPI;
-	const continuationState = createGoalContinuationState();
-	let outcome: AgentActivityOutcome | undefined;
-	// undefined: ordinary run; null: review without approval; string: approved goal.
-	let reviewedGoalId: string | null | undefined;
+interface GoalRun {
+	outcome?: AgentActivityOutcome;
+	drafting?: boolean;
+	reviewedGoalId?: string;
+	interrupted?: boolean;
+}
 
-	api.registerFlag?.("goal-continuation", {
+export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) => void {
+	const continuationState = createGoalContinuationState();
+	let run: GoalRun = {};
+
+	pi.registerFlag?.("goal-continuation", {
 		description: "Opt in to automatic idle continuation for active /goal state",
 		type: "boolean",
 		default: false,
 	});
-	api.registerFlag?.("goal-continuation-max-turns", {
+	pi.registerFlag?.("goal-continuation-max-turns", {
 		description: "Maximum automatic continuation turns per goal",
 		type: "string",
 		default: String(DEFAULT_GOAL_CONTINUATION_MAX_TURNS),
 	});
 
-	pi.on("before_agent_start", async (event, ctx) => {
+	pi.on("before_agent_start", (event, ctx) => {
+		// A replacement request already includes the old objective for reference only.
+		if (run.drafting) return;
 		const goal = loadGoalState(ctx);
 		if (!isActiveGoal(goal)) return;
 		event.systemPromptOptions.sections[GOAL_SYSTEM_PROMPT_SECTION] = renderGoalSystemPromptSection(goal);
@@ -106,63 +111,66 @@ export function registerGoalRuntime(pi: ExtensionAPI): (goalId: string | null) =
 		if (messages.length !== event.messages.length) return { messages };
 	});
 
-	pi.on("input", async (event, ctx) => {
+	pi.on("input", (event, ctx) => {
 		if (event.source === "extension") return;
-		if (reviewedGoalId) reviewedGoalId = null;
+		// Pi may drain user input before the settlement hook sees the queue.
+		if (event.streamingBehavior) run.interrupted = true;
+		else run = {};
 		if (continuationState.queuedGoalId || continuationState.runningGoalId) {
-			stopGoalContinuation(api, continuationState, "user-interrupt");
+			stopGoalContinuation(pi, continuationState, "user-interrupt");
 			updateContinuationStatus(ctx, continuationState);
 		}
 	});
 
-	pi.on("agent_start", async (_event, ctx) => {
-		startQueuedGoalContinuation(api, continuationState, ctx);
+	pi.on("agent_start", (_event, ctx) => {
+		startQueuedGoalContinuation(pi, continuationState, ctx);
 	});
 
 	pi.on("agent_before_settle", (event) => {
-		outcome = event.outcome;
+		run.outcome = event.outcome;
 	});
 
 	pi.on("agent_settled", async (event, ctx) => {
-		const goalId = reviewedGoalId;
-		reviewedGoalId = undefined;
-		const result = event.aborted ? "aborted" : outcome;
-		outcome = undefined;
-		if (!result) return;
-		if (result !== "completed") {
-			stopGoalContinuation(api, continuationState, result === "aborted" ? "user-interrupt" : "error");
+		const { outcome, drafting, reviewedGoalId, interrupted } = run;
+		run = {};
+		if (event.aborted || interrupted || outcome === "aborted" || outcome === "error") {
+			stopGoalContinuation(pi, continuationState, outcome === "error" ? "error" : "user-interrupt");
 			updateContinuationStatus(ctx, continuationState);
 			return;
 		}
-		finishRunningGoalContinuation(api, continuationState, ctx);
-		if (goalId !== undefined) {
+		if (outcome !== "completed") return;
+		const stopped = finishRunningGoalContinuation(pi, continuationState, ctx);
+		if (drafting) {
 			// A follow-up inside the drafting run would reuse its stale system prompt.
-			if (goalId && ctx.isIdle() && !ctx.hasPendingMessages()) await startActiveGoal(pi, ctx, goalId);
+			if (reviewedGoalId && ctx.isIdle() && !ctx.hasPendingMessages()) {
+				await startActiveGoal(pi, ctx, reviewedGoalId);
+			}
 			return;
 		}
-		await maybeQueueGoalContinuation(api, continuationState, ctx);
+		if (!stopped) await maybeQueueGoalContinuation(pi, continuationState, ctx);
 	});
 
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", (_event, ctx) => {
 		refreshGoalUi(ctx);
 		updateContinuationStatus(ctx, continuationState);
 	});
 
-	pi.on("session_shutdown", async (_event, ctx) => {
-		reviewedGoalId = undefined;
-		stopGoalContinuation(api, continuationState, "stale-goal");
+	pi.on("session_shutdown", (_event, ctx) => {
+		run = {};
+		stopGoalContinuation(pi, continuationState, "stale-goal");
 		updateContinuationStatus(ctx, continuationState);
 	});
 
-	pi.on("session_tree", async (_event, ctx) => {
-		reviewedGoalId = undefined;
-		stopGoalContinuation(api, continuationState, "stale-goal");
+	pi.on("session_tree", (_event, ctx) => {
+		run = {};
+		stopGoalContinuation(pi, continuationState, "stale-goal");
 		refreshGoalUi(ctx);
 		updateContinuationStatus(ctx, continuationState);
 	});
 
 	return (goalId) => {
-		reviewedGoalId = goalId;
+		run.drafting = true;
+		run.reviewedGoalId = goalId ?? undefined;
 	};
 }
 
@@ -224,7 +232,6 @@ export function startQueuedGoalContinuation(
 	state.turnCounts.set(goalId, turnCount);
 	state.queuedGoalId = undefined;
 	state.runningGoalId = goalId;
-	state.runningStartedAt = now;
 	state.runningGoalUpdatedAt = goal.updatedAt;
 	state.stoppedGoalId = undefined;
 	state.stoppedReason = undefined;
@@ -242,39 +249,20 @@ export function finishRunningGoalContinuation(
 	if (!goalId) return undefined;
 	const turnCount = state.turnCounts.get(goalId) ?? 0;
 	const goal = loadGoalState(ctx);
-	state.runningGoalId = undefined;
-	state.runningStartedAt = undefined;
-	const previousUpdatedAt = state.runningGoalUpdatedAt;
-	state.runningGoalUpdatedAt = undefined;
+	let reason: GoalContinuationStopReason | undefined;
+	if (!isActiveGoal(goal) || goal.goalId !== goalId) reason = "stale-goal";
+	else if (state.runningGoalUpdatedAt !== undefined && goal.updatedAt <= state.runningGoalUpdatedAt)
+		reason = "no-progress";
+	else if (turnCount >= getMaxContinuationTurns(api)) reason = "max-turns";
 
-	if (!isActiveGoal(goal) || goal.goalId !== goalId) {
-		const reason: GoalContinuationStopReason = "stale-goal";
-		state.stoppedGoalId = goalId;
-		state.stoppedReason = reason;
-		recordGoalContinuation(api, { action: "stopped", goalId, at: now, turnCount, reason });
-		updateContinuationStatus(ctx, state);
-		return reason;
+	if (reason) stopGoalContinuation(api, state, reason, now);
+	else {
+		state.runningGoalId = undefined;
+		state.runningGoalUpdatedAt = undefined;
+		recordGoalContinuation(api, { action: "completed-turn", goalId, at: now, turnCount });
 	}
-	if (previousUpdatedAt !== undefined && goal.updatedAt <= previousUpdatedAt) {
-		const reason: GoalContinuationStopReason = "no-progress";
-		state.stoppedGoalId = goalId;
-		state.stoppedReason = reason;
-		recordGoalContinuation(api, { action: "stopped", goalId, at: now, turnCount, reason });
-		updateContinuationStatus(ctx, state);
-		return reason;
-	}
-	if (turnCount >= getMaxContinuationTurns(api)) {
-		const reason: GoalContinuationStopReason = "max-turns";
-		state.stoppedGoalId = goalId;
-		state.stoppedReason = reason;
-		recordGoalContinuation(api, { action: "stopped", goalId, at: now, turnCount, reason });
-		updateContinuationStatus(ctx, state);
-		return reason;
-	}
-
-	recordGoalContinuation(api, { action: "completed-turn", goalId, at: now, turnCount });
 	updateContinuationStatus(ctx, state);
-	return undefined;
+	return reason;
 }
 
 export function stopGoalContinuation(
@@ -286,7 +274,6 @@ export function stopGoalContinuation(
 	const goalId = state.runningGoalId ?? state.queuedGoalId;
 	state.queuedGoalId = undefined;
 	state.runningGoalId = undefined;
-	state.runningStartedAt = undefined;
 	state.runningGoalUpdatedAt = undefined;
 	if (!goalId) return;
 	state.stoppedGoalId = goalId;

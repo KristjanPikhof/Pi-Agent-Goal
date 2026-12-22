@@ -177,6 +177,7 @@ describe("Pi SDK goal lifecycle", () => {
 		expect(prompt).toContain("Objective: Original objective");
 		expect(prompt).toContain("Preserve &lt;literal&gt; values");
 	});
+
 	it("filters even matching legacy goal messages from resumed conversations", async () => {
 		const { session, provider, sessionManager } = await openSession();
 		sessionManager.appendCustomMessageEntry("goal-context", "Outdated content", false, {
@@ -194,6 +195,57 @@ describe("Pi SDK goal lifecycle", () => {
 		await session.prompt("Continue");
 		expect(messages).toContain("Unrelated content");
 		expect(messages).not.toContain("Outdated content");
+	});
+
+	it("does not pursue the old goal if a replacement draft gets only a prose reply", async () => {
+		const { session, provider, sessionManager } = await openSession({ continuation: true });
+		let prompt = "";
+		provider.setResponses([
+			(ctx) => {
+				prompt = getCurrentSystemPrompt(ctx.messages);
+				return reply("I need more information");
+			},
+			reply("Unexpected continuation"),
+		]);
+		await session.prompt("/goal New objective --replace --start");
+		await vi.waitFor(() => expect(prompt).not.toBe(""));
+		await session.waitForIdle();
+		expect(provider.state.callCount).toBe(1);
+		expect(prompt).not.toContain("<goal_context ");
+		expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
+	});
+
+	it("honors user input during draft review without sending an extra start", async () => {
+		const { session, provider, ui } = await openSession({ continuation: true });
+		ui.select.mockImplementationOnce(async () => {
+			await session.followUp("Wait for my next instruction");
+			return "Start";
+		});
+		let next = "";
+		provider.setResponses([
+			draft,
+			(ctx) => {
+				next = JSON.stringify(ctx.messages.at(-1));
+				return reply("OK");
+			},
+			reply("Unexpected start"),
+			reply("Unexpected continuation"),
+		]);
+		await session.prompt(renderGoalAgentDraftingPrompt("New objective"));
+		expect(next).toContain("Wait for my next instruction");
+		expect(provider.state.callCount).toBe(2);
+	});
+
+	it("does not save or start when aborted during approval", async () => {
+		const { session, provider, ui, sessionManager } = await openSession({ continuation: true });
+		ui.select.mockImplementationOnce(async () => {
+			void session.abort();
+			return "Start";
+		});
+		provider.setResponses([draft, reply("Unexpected start")]);
+		await session.prompt(renderGoalAgentDraftingPrompt("New objective"));
+		expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
+		expect(provider.state.callCount).toBe(1);
 	});
 
 	it.each([false, true])("starts the reviewed objective once (existing goal: %s)", async (active) => {
