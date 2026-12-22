@@ -53,13 +53,14 @@ describe("goalExtension", () => {
 		expect(packageJson.pi.extensions).toEqual(["./extensions/index.ts"]);
 		expect(packageJson.files).toEqual(expect.arrayContaining(["extensions", "src", "docs", "README.md"]));
 		expect(packageJson.devDependencies).toMatchObject({
-			"@earendil-works/pi-coding-agent": "^0.86.1",
-			"@earendil-works/pi-tui": "^0.86.1",
+			"@earendil-works/pi-ai": "^1.11.0",
+			"@earendil-works/pi-coding-agent": "^1.11.0",
+			"@earendil-works/pi-tui": "^1.11.0",
 		});
 		expect(packageJson.peerDependencies).toMatchObject({
-			"@earendil-works/pi-coding-agent": ">=0.86.0 <0.87.0",
-			"@earendil-works/pi-tui": ">=0.86.0 <0.87.0",
-			typebox: ">=1.3.7 <2.0.0",
+			"@earendil-works/pi-coding-agent": "*",
+			"@earendil-works/pi-tui": "*",
+			typebox: "*",
 		});
 		expect(packageJson.scripts).toMatchObject({
 			"smoke:pi:goal": expect.stringContaining("tests/smoke-pi.mjs goal"),
