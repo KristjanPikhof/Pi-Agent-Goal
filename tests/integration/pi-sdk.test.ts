@@ -246,7 +246,7 @@ describe("Pi SDK goal lifecycle", () => {
 
 	it.each([
 		["create_goal", { objective: "Unreviewed", explicit_request: true }],
-		["complete_goal", {}],
+		["complete_goal", { evidence: "Unreviewed" }],
 		["update_goal_progress", { summary: "Unreviewed" }],
 		["codemode", { code: 'await tools.update_goal_progress({summary: "Unreviewed"})' }],
 	] as const)("prevents %s from changing a goal during drafting", async (tool, args) => {
@@ -418,6 +418,30 @@ describe("Pi SDK goal lifecycle", () => {
 			expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
 		},
 	);
+
+	it("requires evidence and lets the model deliver the result without another automatic run", async () => {
+		const { session, provider, sessionManager } = await openSession({ continuation: true });
+		const evidence = "Compared all sections. Only /reset is missing.";
+		let validation = "";
+		let completion = "";
+		provider.setResponses([
+			reply(fauxToolCall("complete_goal", {}), { stopReason: "toolUse" }),
+			(ctx) => {
+				validation = JSON.stringify(ctx.messages.at(-1));
+				return reply(fauxToolCall("complete_goal", { evidence }), { stopReason: "toolUse" });
+			},
+			(ctx) => {
+				completion = JSON.stringify(ctx.messages.at(-1));
+				return reply("Missing endpoint: /reset");
+			},
+		]);
+		await session.prompt("Report missing endpoints");
+		expect(validation).toContain("evidence");
+		expect(completion).toContain(evidence);
+		expect(loadGoalState({ sessionManager })?.status).toBe("complete");
+		expect(session.getLastAssistantText()).toBe("Missing endpoint: /reset");
+		expect(provider.state.callCount).toBe(3);
+	});
 
 	it("stops after a continuation that saves the same progress again", async () => {
 		const { session, provider } = await openSession({ continuation: true });

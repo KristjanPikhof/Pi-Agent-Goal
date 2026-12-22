@@ -78,7 +78,10 @@ export const proposeGoalDraftParams = Type.Object(
 );
 export const completeGoalParams = Type.Object(
 	{
-		evidence: Type.Optional(Type.String({ description: "Evidence that the goal is complete." })),
+		evidence: Type.String({
+			description: "What you verified for the objective and each criterion, with observed results.",
+			minLength: 1,
+		}),
 	},
 	{ additionalProperties: false },
 );
@@ -189,12 +192,8 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		exposure: "model-only",
 		label: "Complete Goal",
 		description:
-			"Mark the active goal complete only when the objective is achieved and no required work remains.",
-		promptSnippet: "Use complete_goal to mark the current /goal complete with evidence.",
-		promptGuidelines: [
-			"Use complete_goal only when the active goal is achieved and no required work remains; include evidence when possible.",
-			"complete_goal cannot pause, resume, replace, or rewrite the goal objective.",
-		],
+			"Mark an active goal complete with evidence after verifying every requirement and resolving all blockers.",
+		promptSnippet: "Finish a verified goal with evidence, then report the result to the user.",
 		executionMode: "sequential",
 		parameters: completeGoalParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -373,21 +372,36 @@ export function executeCompleteGoal(
 		return refusalResult("Only active goals can be completed.", "goal_inactive", current);
 
 	const evidence = params.evidence?.trim();
+	if (!evidence) {
+		return refusalResult(
+			"Provide evidence for the objective and each criterion.",
+			"missing_evidence",
+			current,
+		);
+	}
+	if (current.progress.blocked.length) {
+		return refusalResult(
+			"The goal has saved blockers. Once resolved, call update_goal_progress with blocked: [] before completing.",
+			"blocked",
+			current,
+		);
+	}
 	const next = saveGoalState(
 		pi,
 		{
 			action: "complete",
 			goalId: current.goalId,
 			now: Date.now(),
-			reason: evidence ? `Completed with evidence: ${evidence}` : "Completed by complete_goal.",
+			reason: `Completed with evidence: ${evidence}`,
 		},
 		current,
 	);
 	applyGoalUi(ctx, next);
 	return {
-		content: [{ type: "text", text: evidence ? `Goal complete. Evidence: ${evidence}` : "Goal complete." }],
+		content: [
+			{ type: "text", text: `Goal complete. Give the user the requested result now.\nEvidence: ${evidence}` },
+		],
 		details: { goal: next, evidence },
-		terminate: true,
 	};
 }
 
@@ -465,7 +479,10 @@ export function formatCompleteGoalToolResult(
 	result: GoalToolResult & { isError?: boolean },
 	theme?: GoalTheme,
 ): string {
-	return result.isError ? formatGoalToolResult(result, theme) : "";
+	if (!result.isError && result.content[0]?.text.startsWith("Goal complete.")) {
+		return styleTheme(theme, "success", "✓ Goal complete");
+	}
+	return formatGoalToolResult(result, theme);
 }
 
 function refusalResult(message: string, code: string, goal?: GoalState): GoalToolResult {
@@ -502,7 +519,7 @@ function goalToolTitle(toolName: string): string {
 		case "propose_goal_draft":
 			return "Propose goal draft";
 		case "complete_goal":
-			return "✓ Complete goal";
+			return "Complete goal";
 		case "update_goal_progress":
 			return "Update goal progress";
 		default:

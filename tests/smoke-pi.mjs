@@ -26,7 +26,8 @@ args.push("-p", '/goal import "test plan.md" --yes --start');
 
 const cwd = await mkdtemp(join(tmpdir(), "pi-goal-smoke-"));
 try {
-	await writeFile(join(cwd, "test plan.md"), "# Objective\nTest the approved start\n");
+	const objective = mode === "goal" ? "Test the approved start" : "Test automatic continuation";
+	await writeFile(join(cwd, "test plan.md"), `# Objective\n${objective}\n`);
 	const { stdout, stderr, status, error } = spawnSync(piBin, args, {
 		cwd,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -44,7 +45,7 @@ try {
 	assert.equal(status, 0, stderr);
 	assert.doesNotMatch(stderr, /failed to load extension|unknown command|\berror\b/i);
 	if (mode === "goal") {
-		assert.equal(stdout.trim(), "Approved goal started");
+		assert.equal(stdout.trim(), "Approved start verified");
 	} else {
 		const replies = stdout
 			.trim()
@@ -55,7 +56,7 @@ try {
 		assert.deepEqual(replies, ["Approved goal started", "Automatic continuation stopped"]);
 	}
 	console.log(
-		`smoke:${mode} ok: verified ${mode === "goal" ? "one print reply" : "one start and one continuation in JSON mode"}`,
+		`smoke:${mode} ok: verified ${mode === "goal" ? "a final print reply after completion" : "one start and one continuation in JSON mode"}`,
 	);
 } finally {
 	await rm(cwd, { recursive: true, force: true });

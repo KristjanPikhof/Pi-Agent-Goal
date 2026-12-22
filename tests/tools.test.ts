@@ -78,6 +78,7 @@ describe("goal tool schemas and registration", () => {
 			"acceptance_criteria",
 		]);
 		expect(Object.keys(completeGoalParams.properties)).toEqual(["evidence"]);
+		expect(completeGoalParams.required).toEqual(["evidence"]);
 		expect(Object.keys(updateGoalProgressParams.properties)).toEqual([
 			"done",
 			"current",
@@ -146,7 +147,8 @@ describe("goal tool execution", () => {
 				undefined as never,
 				ctx as never,
 			);
-		expect(complete).toMatchObject({ details: { evidence: "callback complete" }, terminate: true });
+		expect(complete).toMatchObject({ details: { evidence: "callback complete" } });
+		expect(complete).not.toHaveProperty("terminate", true);
 	});
 
 	it("get_goal returns no-goal and current state details including source paths", () => {
@@ -384,6 +386,25 @@ describe("goal tool execution", () => {
 		});
 	});
 
+	it("keeps the goal active until evidence is nonblank and saved blockers are resolved", () => {
+		const { pi, ctx, branch } = createHarness();
+		executeCreateGoal({ objective: "Compare docs", explicit_request: true }, ctx, pi);
+		const blank = executeCompleteGoal({ evidence: "  \n" }, ctx, pi);
+		expect(blank.details).toMatchObject({ status: "refused", reason: "missing_evidence" });
+		expect(formatCompleteGoalToolResult(blank)).toContain("evidence");
+		expect(branch).toHaveLength(1);
+		executeUpdateGoalProgress({ blocked: ["Missing API spec"] }, ctx, pi);
+		const evidence = "Compared both documents";
+		const blocked = executeCompleteGoal({ evidence }, ctx, pi);
+		expect(blocked.details).toMatchObject({ status: "refused", reason: "blocked" });
+		expect(formatCompleteGoalToolResult(blocked)).toContain("blocked: []");
+		expect(branch).toHaveLength(2);
+		expect(latestGoalEntry(branch).state?.status).toBe("active");
+		executeUpdateGoalProgress({ blocked: [] }, ctx, pi);
+		executeCompleteGoal({ evidence }, ctx, pi);
+		expect(latestGoalEntry(branch).state?.status).toBe("complete");
+	});
+
 	it("update_goal_progress only mutates progress fields", () => {
 		const { pi, ctx, branch, ui } = createHarness();
 		executeCreateGoal(
@@ -505,9 +526,7 @@ describe("goal tool renderers", () => {
 		expect(formatGoalToolCall("create_goal", "Ship it")).toBe("Create goal\nShip it");
 		expect(formatGoalToolCall("get_goal")).toBe("Get goal");
 		expect(formatGoalToolCall("unknown_goal_tool")).toBe("unknown_goal_tool");
-		expect(formatGoalToolCall("complete_goal", "all checks passed")).toBe(
-			"✓ Complete goal\nall checks passed",
-		);
+		expect(formatGoalToolCall("complete_goal", "all checks passed")).toBe("Complete goal\nall checks passed");
 		expect(
 			formatProposeGoalDraftToolCall({
 				objective: "Review branch",
@@ -585,10 +604,10 @@ describe("goal tool renderers", () => {
 			.filter(Boolean);
 
 		expect(callRendered).toEqual([
-			"✓ Complete goal",
+			"Complete goal",
 			"Reviewed branch compact-goal-widget-ui against likely base main.",
 		]);
-		expect(resultRendered).toEqual([]);
+		expect(resultRendered).toEqual(["✓ Goal complete"]);
 	});
 
 	it("formats tool results concisely", () => {
@@ -597,7 +616,7 @@ describe("goal tool renderers", () => {
 				content: [{ type: "text", text: "Goal complete. Evidence: all checks passed" }],
 				details: { evidence: "all checks passed" },
 			}),
-		).toBe("");
+		).toBe("✓ Goal complete");
 		expect(
 			formatCompleteGoalToolResult({
 				content: [{ type: "text", text: "No active goal exists to complete." }],
