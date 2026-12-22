@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -117,7 +117,7 @@ async function openSession({
 			reload: vi.fn(),
 		},
 	});
-	return { session, provider, ui, sessionManager };
+	return { session, provider, ui, sessionManager, cwd };
 }
 
 const draft = reply(
@@ -246,7 +246,7 @@ describe("Pi SDK goal lifecycle", () => {
 
 	it.each([
 		["create_goal", { objective: "Unreviewed", explicit_request: true }],
-		["complete_goal", {}],
+		["complete_goal", { evidence: "Unreviewed" }],
 		["update_goal_progress", { summary: "Unreviewed" }],
 		["codemode", { code: 'await tools.update_goal_progress({summary: "Unreviewed"})' }],
 	] as const)("prevents %s from changing a goal during drafting", async (tool, args) => {
@@ -260,6 +260,25 @@ describe("Pi SDK goal lifecycle", () => {
 		await vi.waitFor(() => expect(provider.state.callCount).toBeGreaterThan(0));
 		await session.waitForIdle();
 		expect(loadGoalState({ sessionManager })).toEqual(original);
+	});
+
+	it.each(["Cancel", "Start"])("keeps file writes out of a draft batch through %s", async (choice) => {
+		const { session, provider, ui, cwd } = await openSession({ active: false });
+		ui.select.mockResolvedValueOnce(choice);
+		const write = (path: string) => fauxToolCall("write", { path, content: "written" });
+		provider.setResponses([
+			reply([write("before"), ...draft.content, write("after")], { stopReason: "toolUse" }),
+			reply(write("approved"), { stopReason: "toolUse" }),
+			reply("Done"),
+		]);
+		await session.prompt(renderGoalAgentDraftingPrompt("Write a file"));
+		expect(ui.select).toHaveBeenCalledOnce();
+		for (const name of ["before", "after"]) {
+			await expect(readFile(join(cwd, name))).rejects.toMatchObject({ code: "ENOENT" });
+		}
+		expect(session.getActiveToolNames()).toContain("write");
+		if (choice === "Start") expect(await readFile(join(cwd, "approved"), "utf8")).toBe("written");
+		else expect(provider.state.callCount).toBe(1);
 	});
 
 	it.each(["Cancel", "Start"])("honors the first %s when a reply includes two proposals", async (choice) => {
@@ -399,6 +418,58 @@ describe("Pi SDK goal lifecycle", () => {
 			expect(loadGoalState({ sessionManager })?.goalId).toBe("original");
 		},
 	);
+
+	it("requires evidence and lets the model deliver the result without another automatic run", async () => {
+		const { session, provider, sessionManager } = await openSession({ continuation: true });
+		const evidence = "Compared all sections. Only /reset is missing.";
+		let validation = "";
+		let completion = "";
+		provider.setResponses([
+			reply(fauxToolCall("complete_goal", {}), { stopReason: "toolUse" }),
+			(ctx) => {
+				validation = JSON.stringify(ctx.messages.at(-1));
+				return reply(fauxToolCall("complete_goal", { evidence }), { stopReason: "toolUse" });
+			},
+			(ctx) => {
+				completion = JSON.stringify(ctx.messages.at(-1));
+				return reply("Missing endpoint: /reset");
+			},
+		]);
+		await session.prompt("Report missing endpoints");
+		expect(validation).toContain("evidence");
+		expect(completion).toContain(evidence);
+		expect(loadGoalState({ sessionManager })?.status).toBe("complete");
+		expect(session.getLastAssistantText()).toBe("Missing endpoint: /reset");
+		expect(provider.state.callCount).toBe(3);
+	});
+
+	it.each([false, true])("waits on a saved blocker (automatic: %s)", async (automatic) => {
+		const { session, provider, sessionManager } = await openSession({ continuation: true });
+		const progress = (blocked: string[]) =>
+			reply(fauxToolCall("update_goal_progress", { blocked }), { stopReason: "toolUse" });
+		provider.setResponses([
+			...(automatic ? [reply("Checked the first section")] : []),
+			progress(["Need the API spec"]),
+			reply("Please supply the API spec."),
+			reply("Unexpected continuation"),
+		]);
+		await session.prompt("Compare the docs");
+		expect(session.getLastAssistantText()).toBe("Please supply the API spec.");
+		expect(loadGoalState({ sessionManager })?.progress.blocked).toEqual(["Need the API spec"]);
+		let prompt = "";
+		provider.setResponses([
+			(ctx) => {
+				prompt = getCurrentSystemPrompt(ctx.messages);
+				return progress([]);
+			},
+			reply("Spec received"),
+			reply("Resumed comparison"),
+		]);
+		await session.prompt("Here is the spec");
+		expect(prompt).toContain("Blocked: Need the API spec");
+		expect(loadGoalState({ sessionManager })?.progress.blocked).toEqual([]);
+		expect(session.getLastAssistantText()).toBe("Resumed comparison");
+	});
 
 	it("stops after a continuation that saves the same progress again", async () => {
 		const { session, provider } = await openSession({ continuation: true });

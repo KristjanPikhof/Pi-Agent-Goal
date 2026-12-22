@@ -78,6 +78,7 @@ describe("goal tool schemas and registration", () => {
 			"acceptance_criteria",
 		]);
 		expect(Object.keys(completeGoalParams.properties)).toEqual(["evidence"]);
+		expect(completeGoalParams.required).toEqual(["evidence"]);
 		expect(Object.keys(updateGoalProgressParams.properties)).toEqual([
 			"done",
 			"current",
@@ -107,37 +108,15 @@ describe("goal tool schemas and registration", () => {
 		expect([...tools.values()].every((tool) => tool.executionMode === "sequential")).toBe(true);
 	});
 
-	it("documents propose_goal_draft as the review-only drafting path separate from create_goal", () => {
-		expect(proposeGoalDraftPromptSnippet).toContain("Use propose_goal_draft");
-		expect(proposeGoalDraftPromptSnippet).toContain("do not persist");
-		expect(proposeGoalDraftPromptGuidelines).toEqual(
-			expect.arrayContaining([
-				expect.stringContaining("Use propose_goal_draft for plain /goal drafting turns"),
-				expect.stringContaining("Preserve the user's meaning and boundaries"),
-				expect.stringContaining("editable acceptanceCriteria"),
-				expect.stringContaining("Do not leave acceptanceCriteria empty"),
-				expect.stringContaining("Call propose_goal_draft exactly once"),
-				expect.stringContaining("create_goal persists an already-approved goal"),
-			]),
-		);
-
+	it("scopes Pi's global guidelines to their tools and distinguishes review from permission to save", () => {
 		const { pi, tools } = createHarness();
 		registerGoalTools(pi, vi.fn());
-		const createGoalGuidance = tools.get("create_goal")?.promptGuidelines?.join("\n") ?? "";
-		expect(createGoalGuidance).toContain("persist an already-approved goal");
-		expect(createGoalGuidance).toContain("Do not use create_goal for agent-drafted /goal proposals");
-		expect(createGoalGuidance).toContain("use propose_goal_draft");
-
-		for (const toolName of [
-			"get_goal",
-			"create_goal",
-			"propose_goal_draft",
-			"complete_goal",
-			"update_goal_progress",
-		]) {
-			const tool = tools.get(toolName);
-			expect(tool?.promptSnippet).toContain(toolName);
-			expect(tool?.promptGuidelines?.join("\n")).toContain(toolName);
+		expect(proposeGoalDraftPromptSnippet).toContain("user review");
+		expect(proposeGoalDraftPromptGuidelines.join(" ")).toContain("Only Start saves");
+		expect(tools.get("create_goal")?.promptGuidelines?.join(" ")).toContain("explicit permission to save");
+		for (const tool of tools.values()) {
+			expect(tool.promptSnippet).toBeTruthy();
+			for (const rule of tool.promptGuidelines ?? []) expect(rule).toContain(tool.name);
 		}
 	});
 });
@@ -168,7 +147,8 @@ describe("goal tool execution", () => {
 				undefined as never,
 				ctx as never,
 			);
-		expect(complete).toMatchObject({ details: { evidence: "callback complete" }, terminate: true });
+		expect(complete).toMatchObject({ details: { evidence: "callback complete" } });
+		expect(complete).not.toHaveProperty("terminate", true);
 	});
 
 	it("get_goal returns no-goal and current state details including source paths", () => {
@@ -236,9 +216,12 @@ describe("goal tool execution", () => {
 			onReview,
 		);
 
-		expect(ui.select).toHaveBeenCalledWith("Review generated goal proposal", ["Start", "Edit", "Cancel"], {
-			signal: undefined,
-		});
+		expect(ui.select).toHaveBeenCalledWith(
+			expect.stringContaining("Start saves this goal and begins work"),
+			["Start", "Edit", "Cancel"],
+			{ signal: undefined },
+		);
+		expect(ui.select.mock.calls[0]).toContainEqual(expect.stringContaining("# Source paths\n- docs/prd.md"));
 		expect(latestGoalEntry(branch).action).toBe("create");
 		expect(latestGoalEntry(branch).state).toMatchObject({
 			objective: "Ship reviewed goal",
@@ -261,9 +244,10 @@ describe("goal tool execution", () => {
 	it("propose_goal_draft supports Edit review and retries invalid edits", async () => {
 		const { pi, ctx, branch, ui } = createHarness();
 		const onReview = vi.fn();
-		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
+		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
 		ui.editor
 			.mockResolvedValueOnce("# Acceptance criteria\n- missing objective")
+			.mockResolvedValueOnce("# Objective\nEdited goal\n\n# Acceptance criteria")
 			.mockResolvedValueOnce("# Objective\nEdited goal\n\n# Acceptance criteria\n- edited criterion");
 
 		const result = await executeProposeGoalDraft(
@@ -273,8 +257,18 @@ describe("goal tool execution", () => {
 			onReview,
 		);
 
-		expect(ui.notify).toHaveBeenCalledWith("Goal draft must include a non-empty Objective section.", "error");
-		expect(ui.editor).toHaveBeenCalledTimes(2);
+		expect(ui.editor).toHaveBeenCalledTimes(3);
+		expect(ui.editor).toHaveBeenNthCalledWith(
+			2,
+			"Goal draft must include a non-empty Objective section.",
+			"# Acceptance criteria\n- missing objective",
+		);
+		expect(ui.editor).toHaveBeenLastCalledWith(
+			expect.stringContaining("acceptance criterion"),
+			"# Objective\nEdited goal\n\n# Acceptance criteria",
+		);
+		expect(ui.notify).not.toHaveBeenCalled();
+		expect(ui.select).toHaveBeenCalledTimes(2);
 		expect(ui.select).toHaveBeenLastCalledWith(
 			expect.stringContaining("- edited criterion"),
 			["Start", "Edit", "Cancel"],
@@ -286,6 +280,41 @@ describe("goal tool execution", () => {
 		});
 		expect(onReview).toHaveBeenLastCalledWith(latestGoalEntry(branch).state?.goalId);
 		expect(result.details).toMatchObject({ status: "saved", startRequested: true });
+	});
+
+	it.each([
+		{ initial: [], edited: ["docs/plan  one.md", "docs/api.md"] },
+		{ initial: ["guess.md"], edited: [] },
+		{ initial: ["wrong.md"], edited: ["team notes; final.md"] },
+	])("saves only the reviewed source paths: $edited", async ({ initial, edited }) => {
+		const { pi, ctx, ui, branch } = createHarness();
+		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Start");
+		const paths = edited.map((path) => `- ${path}`).join("\n");
+		ui.editor.mockResolvedValueOnce(
+			`# Objective\nReview\n# Source paths\n${paths}\n# Acceptance criteria\n- Report`,
+		);
+		await executeProposeGoalDraft(
+			{ objective: "Review", acceptanceCriteria: ["Report"], sourcePaths: initial },
+			ctx,
+			pi,
+			vi.fn(),
+		);
+		expect(ui.editor).toHaveBeenCalledWith("Edit goal proposal", expect.stringContaining("# Source paths"));
+		expect(ui.select.mock.calls[1]).toContainEqual(expect.stringContaining(`# Source paths\n${paths}`));
+		expect(latestGoalEntry(branch).state?.sourceDocs.map((doc) => doc.path)).toEqual(edited);
+	});
+
+	it("returns to the last valid proposal when the user abandons an invalid edit", async () => {
+		const { pi, ctx, branch, ui } = createHarness();
+		ui.select.mockResolvedValueOnce("Edit").mockResolvedValueOnce("Cancel");
+		ui.editor.mockResolvedValueOnce("Edited without checks").mockResolvedValueOnce(undefined);
+		await executeProposeGoalDraft({ objective: "Initial", acceptanceCriteria: ["Check"] }, ctx, pi, vi.fn());
+		expect(ui.select).toHaveBeenLastCalledWith(
+			expect.stringContaining("# Objective\nInitial"),
+			["Start", "Edit", "Cancel"],
+			expect.anything(),
+		);
+		expect(branch).toHaveLength(0);
 	});
 
 	it("propose_goal_draft cancellation and no-UI policy do not save", async () => {
@@ -375,7 +404,7 @@ describe("goal tool execution", () => {
 		const { pi, ctx, branch, ui } = createHarness();
 		await expect(
 			executeProposeGoalDraft({ objective: "   ", acceptanceCriteria: [" "] }, ctx, pi, vi.fn()),
-		).rejects.toMatchObject({ message: "Goal draft objective is required.", code: "invalid_objective" });
+		).rejects.toMatchObject({ message: "Goal objective must be non-empty.", code: "invalid_objective" });
 		expect(branch).toHaveLength(0);
 		expect(ui.select).not.toHaveBeenCalled();
 	});
@@ -404,6 +433,25 @@ describe("goal tool execution", () => {
 			acceptanceCriteria: ["criterion"],
 			status: "complete",
 		});
+	});
+
+	it("keeps the goal active until evidence is nonblank and saved blockers are resolved", () => {
+		const { pi, ctx, branch } = createHarness();
+		executeCreateGoal({ objective: "Compare docs", explicit_request: true }, ctx, pi);
+		const blank = executeCompleteGoal({ evidence: "  \n" }, ctx, pi);
+		expect(blank.details).toMatchObject({ status: "refused", reason: "missing_evidence" });
+		expect(formatCompleteGoalToolResult(blank)).toContain("evidence");
+		expect(branch).toHaveLength(1);
+		executeUpdateGoalProgress({ blocked: ["Missing API spec"] }, ctx, pi);
+		const evidence = "Compared both documents";
+		const blocked = executeCompleteGoal({ evidence }, ctx, pi);
+		expect(blocked.details).toMatchObject({ status: "refused", reason: "blocked" });
+		expect(formatCompleteGoalToolResult(blocked)).toContain("blocked: []");
+		expect(branch).toHaveLength(2);
+		expect(latestGoalEntry(branch).state?.status).toBe("active");
+		executeUpdateGoalProgress({ blocked: [] }, ctx, pi);
+		executeCompleteGoal({ evidence }, ctx, pi);
+		expect(latestGoalEntry(branch).state?.status).toBe("complete");
 	});
 
 	it("update_goal_progress only mutates progress fields", () => {
@@ -437,6 +485,25 @@ describe("goal tool execution", () => {
 			acceptanceCriteria: ["a"],
 			sourceDocs: [expect.objectContaining({ path: "docs/a.md" })],
 			progress: { done: ["one"], current: "two", blocked: ["three"], lastSummary: "progress summary" },
+		});
+	});
+
+	it("replaces supplied progress lists, preserves omitted fields and clears resolved blockers", () => {
+		const { pi, ctx, branch } = createHarness();
+		executeCreateGoal({ objective: "Compare docs", explicit_request: true }, ctx, pi);
+		executeUpdateGoalProgress({ done: ["Read plan"], current: "Compare", blocked: ["Need spec"] }, ctx, pi);
+		executeUpdateGoalProgress({ summary: "Requested spec" }, ctx, pi);
+		expect(latestGoalEntry(branch).state?.progress.blocked).toEqual(["Need spec"]);
+		executeUpdateGoalProgress(
+			{ done: ["Checked both", " Checked both "], blocked: [], current: "" },
+			ctx,
+			pi,
+		);
+		expect(latestGoalEntry(branch).state?.progress).toEqual({
+			done: ["Checked both"],
+			current: "",
+			blocked: [],
+			lastSummary: "Requested spec",
 		});
 	});
 
@@ -527,9 +594,7 @@ describe("goal tool renderers", () => {
 		expect(formatGoalToolCall("create_goal", "Ship it")).toBe("Create goal\nShip it");
 		expect(formatGoalToolCall("get_goal")).toBe("Get goal");
 		expect(formatGoalToolCall("unknown_goal_tool")).toBe("unknown_goal_tool");
-		expect(formatGoalToolCall("complete_goal", "all checks passed")).toBe(
-			"✓ Complete goal\nall checks passed",
-		);
+		expect(formatGoalToolCall("complete_goal", "all checks passed")).toBe("Complete goal\nall checks passed");
 		expect(
 			formatProposeGoalDraftToolCall({
 				objective: "Review branch",
@@ -557,6 +622,10 @@ describe("goal tool renderers", () => {
 		expect(formatUpdateGoalProgressToolCall({ blocked: ["live TUI unavailable"] })).toBe(
 			"Update goal progress\nBlocked: live TUI unavailable",
 		);
+		expect(formatUpdateGoalProgressToolCall({ done: ["Read plan"], blocked: ["Need API spec"] })).toBe(
+			"Update goal progress\nDone: Read plan\nBlocked: Need API spec",
+		);
+		expect(formatUpdateGoalProgressToolCall({ blocked: [] })).toContain("Blockers cleared");
 		expect(formatUpdateGoalProgressToolCall({})).toBe("Update goal progress");
 	});
 
@@ -607,10 +676,10 @@ describe("goal tool renderers", () => {
 			.filter(Boolean);
 
 		expect(callRendered).toEqual([
-			"✓ Complete goal",
+			"Complete goal",
 			"Reviewed branch compact-goal-widget-ui against likely base main.",
 		]);
-		expect(resultRendered).toEqual([]);
+		expect(resultRendered).toEqual(["✓ Goal complete"]);
 	});
 
 	it("formats tool results concisely", () => {
@@ -619,7 +688,7 @@ describe("goal tool renderers", () => {
 				content: [{ type: "text", text: "Goal complete. Evidence: all checks passed" }],
 				details: { evidence: "all checks passed" },
 			}),
-		).toBe("");
+		).toBe("✓ Goal complete");
 		expect(
 			formatCompleteGoalToolResult({
 				content: [{ type: "text", text: "No active goal exists to complete." }],

@@ -55,6 +55,7 @@ export type GoalContinuationStopReason =
 	| "pending-messages"
 	| "stale-goal"
 	| "duplicate-queue"
+	| "blocked"
 	| "no-progress"
 	| "max-turns"
 	| "error"
@@ -111,16 +112,15 @@ export function registerGoalRuntime(pi: ExtensionAPI) {
 	pi.on("tool_call", ({ toolName }) => {
 		if (!run.draft) return;
 		// Pi runs every call in a batch, even after a tool returns terminate: true.
-		if (toolName === "propose_goal_draft" && run.draft === "reviewed") {
-			return { block: true, terminate: true, reason: "This run already reviewed a goal proposal." };
-		}
-		if (["create_goal", "complete_goal", "update_goal_progress"].includes(toolName)) {
-			return {
-				block: true,
-				terminate: true,
-				reason: "Only propose_goal_draft can save a goal during review.",
-			};
-		}
+		if (run.draft === "requested" && toolName === "propose_goal_draft") return;
+		return {
+			block: true,
+			terminate: true,
+			reason:
+				run.draft === "reviewed"
+					? "This run already reviewed a goal proposal."
+					: "Only propose_goal_draft is allowed during /goal drafting.",
+		};
 	});
 
 	pi.on("context", (event) => {
@@ -227,6 +227,7 @@ export async function maybeQueueGoalContinuation(
 	const rechecked = loadGoalState(ctx);
 	if (!isActiveGoal(rechecked) || rechecked.goalId !== goal.goalId)
 		return stopDecision("stale-goal", goal.goalId);
+	if (rechecked.progress.blocked.length) return stopDecision("blocked", goal.goalId);
 
 	state.queuedGoalId = goal.goalId;
 	recordGoalContinuation(api, { action: "queued", goalId: goal.goalId, at: now, turnCount });
@@ -249,6 +250,11 @@ export function startQueuedGoalContinuation(
 	const goal = loadGoalState(ctx);
 	if (!isActiveGoal(goal) || goal.goalId !== goalId) {
 		stopGoalContinuation(api, state, "stale-goal", now);
+		updateContinuationStatus(ctx, state);
+		return;
+	}
+	if (goal.progress.blocked.length) {
+		stopGoalContinuation(api, state, "blocked", now);
 		updateContinuationStatus(ctx, state);
 		return;
 	}
@@ -275,6 +281,7 @@ export function finishRunningGoalContinuation(
 	const goal = loadGoalState(ctx);
 	let reason: GoalContinuationStopReason | undefined;
 	if (!isActiveGoal(goal) || goal.goalId !== goalId) reason = "stale-goal";
+	else if (goal.progress.blocked.length) reason = "blocked";
 	else if (isDeepStrictEqual(state.progressAtStart, goal.progress)) reason = "no-progress";
 	else if (turnCount >= getMaxContinuationTurns(api)) reason = "max-turns";
 

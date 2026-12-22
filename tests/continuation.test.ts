@@ -213,6 +213,35 @@ describe("goal continuation scheduler", () => {
 		}
 	});
 
+	it("records a blocker as the reason for stopping even when other progress changed", async () => {
+		const created = createGoal();
+		const branch = [customEntry(created.entry)];
+		const { api, ctx } = createHarness({ enabled: true, branch });
+		const state = createGoalContinuationState();
+		state.queuedGoalId = "goal-1";
+		startQueuedGoalContinuation(api, state, ctx);
+		const update = persist(
+			{
+				action: "progress",
+				goalId: "goal-1",
+				now: 2,
+				progress: { done: ["Read plan"], blocked: ["Need API"] },
+			},
+			created.state,
+		);
+		branch.push(customEntry(update.entry));
+		expect(finishRunningGoalContinuation(api, state, ctx)).toBe("blocked");
+		expect(state.stoppedReason).toBe("blocked");
+		await expect(maybeQueueGoalContinuation(api, state, ctx)).resolves.toMatchObject({
+			queued: false,
+			reason: "blocked",
+		});
+		state.queuedGoalId = "goal-1";
+		startQueuedGoalContinuation(api, state, ctx);
+		expect(state.runningGoalId).toBeUndefined();
+		expect(state.turnCounts.get("goal-1")).toBe(1);
+	});
+
 	it("stops after a continuation turn with no progress", () => {
 		const created = createGoal();
 		const state = createGoalContinuationState();

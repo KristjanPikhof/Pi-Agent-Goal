@@ -26,10 +26,10 @@ Then run:
 With no saved goal, `/goal` shows help. To create one interactively:
 
 ```text
-/goal Ship the onboarding cleanup
+/goal Review the checkout changes. Report regressions with file locations, or say if you found none. Do not edit files.
 ```
 
-Pi asks the chat agent to draft a concise objective and acceptance criteria. In the TUI, review the draft, then choose Start, Edit, or Cancel. Nothing is saved until you choose Start.
+Pi asks the chat agent to draft an objective and acceptance criteria. For this example, check that the draft asks for a report and keeps the restriction on edits. Choose Edit to correct the draft, Start to save it and begin work, or Cancel to discard it.
 
 If a goal already exists, start one explicit agent handoff with:
 
@@ -78,15 +78,19 @@ See [`docs/setup.md`](docs/setup.md) for settings.json examples and local develo
 
 ## How plain goal review works
 
-Plain `/goal` text asks the chat agent to call `propose_goal_draft` once with:
+During drafting, Pi Agent Goal allows only `propose_goal_draft`. The agent can open one review. It cannot run commands or edit files in that turn, even if it sends several tool calls together.
 
-- a concise objective,
-- concrete acceptance criteria,
-- optional source paths.
+Before choosing Start, check these fields:
 
-Only the reviewed objective, criteria, and source paths are saved. If the model replies in prose instead of calling the tool, no goal is saved. If review UI is unavailable, the tool returns `review_ui_unavailable` and saves nothing.
+- **Objective:** What should the agent deliver? Keep limits such as "Do not edit files" explicit.
+- **Source paths:** Add missing files or remove guesses, one path per line. These are references. Use `/goal import` to read documents and extract requirements.
+- **Acceptance criteria:** How will you know the work is done? For "make startup faster", compare startup times under the same conditions. Remove any target you didn't ask for.
 
-Start saves the proposal. Once drafting finishes successfully, Pi checks that the same goal is still active and starts a fresh run with the approved instructions. If interrupted, check `/goal status` and use `/goal start` to start the saved goal.
+The editor keeps your text if you leave the objective blank or remove all criteria. Correct the error and review the updated draft. Start saves the reviewed fields and queues one fresh run. If interrupted, check `/goal status` and use `/goal start` to start the saved goal.
+
+A prose reply saves nothing. If Pi cannot open the review UI, the tool returns `review_ui_unavailable` and saves nothing.
+
+For `/goal import`, check the confirmation for the objective, source files, up to three criteria and three constraints, and whether `--start` will begin work immediately.
 
 ## Model tools
 
@@ -95,8 +99,10 @@ The extension exposes narrow tools on purpose:
 - `get_goal`, read current goal state and source paths.
 - `create_goal`, create an already-approved goal only when `explicit_request` is true and no goal exists.
 - `propose_goal_draft`, open the Start/Edit/Cancel review flow for agent-drafted `/goal` proposals.
-- `complete_goal`, mark an active goal complete with optional evidence.
-- `update_goal_progress`, update progress only.
+- `complete_goal`, finish an active goal with evidence for the objective and each criterion. Saved blockers must be cleared first. The agent can then give you the requested result.
+- `update_goal_progress`, replace only the progress fields supplied. Include all completed items when updating `done`. Use `blocked: []` once all blockers are resolved.
+
+You can still mark an active goal complete yourself with `/goal complete`. The evidence and blocker checks apply to the model tool.
 
 In Codemode, scripts can call `update_goal_progress` and read `{ goal, sourcePaths }` from `await tools.get_goal({})`. With no goal, the result is `{ goal: null, sourcePaths: [] }`. The model calls the other three tools directly, even in Codemode-only sessions.
 
@@ -118,6 +124,8 @@ pi -e npm:pi-agent-goal --goal-continuation --goal-continuation-max-turns 3
 ```
 
 Pi must finish the run successfully and have no messages waiting. An abort, final error or cancelled review stops the handoff. Automatic work stops when the goal changes, a turn makes no progress, or the turn limit is reached (default: three).
+
+Saved blockers also stop automatic work. Check `/goal status` for what the agent needs. Supply it in chat so the agent can clear the blocker. You can still run `/goal start` explicitly.
 
 ## Known Codex parity gaps
 
@@ -142,7 +150,7 @@ Each release requires a [live terminal check](docs/acceptance-criteria.md#manual
 | `/goal edit` fails                       | The editor is interactive-only. Use `/goal <objective> --replace` instead.                                                                          |
 | Draft queued but no review appears       | The chat agent must call `propose_goal_draft`. A prose answer saves nothing.                                                                        |
 | `review_ui_unavailable`                  | Run the review path in the Pi TUI, or use an explicitly approved `create_goal` request.                                                             |
-| Continuation does not start              | Launch with `--goal-continuation`, keep the goal active, wait for idle, and make sure no user messages are pending.                                 |
+| Continuation does not start              | Launch with `--goal-continuation`, check `/goal status` for blockers and wait for Pi to finish processing input.                                    |
 | Goal looks stale after branch navigation | Run `/goal status`; state is reconstructed from the selected branch.                                                                                |
 
 ## Local verification

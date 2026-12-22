@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { preparePlainGoalDraft } from "../src/goal-prep.js";
 import {
+	isGoalDraftingPrompt,
+	renderContinuationPrompt,
 	renderGoalAgentDraftingPrompt,
 	renderGoalSystemPromptSection,
 	renderGoalStartPrompt,
@@ -43,27 +46,51 @@ describe("goal prompt rendering", () => {
 		});
 
 		expect(prompt).toContain("Call the propose_goal_draft tool exactly once");
-		expect(prompt).toContain("Do not answer in prose");
-		expect(prompt).toContain("Do not call create_goal for this drafting flow");
-		expect(prompt).toContain("Set startImmediately to true");
+		expect(isGoalDraftingPrompt(prompt)).toBe(true);
+		expect(prompt).toContain("Do not reply in prose, call other tools or begin work");
+		expect(prompt).toContain("Only the user choosing Start");
 		expect(prompt).toContain("pass startImmediately: true");
-		expect(prompt).not.toContain("Set start to true");
-		expect(prompt).toContain("Review the deep branch and flag risks, no fixes yet");
+		expect(prompt).toContain('Keep explicit limits like "Do not edit files" in the objective');
+		expect(prompt).toContain("report findings or state that none were found");
+		expect(prompt).toContain(
+			"<goal_request>\nReview the deep branch and flag risks, no fixes yet\n</goal_request>",
+		);
 	});
 
-	it("renders agent drafting prompt with meaning-preservation and acceptance criteria guardrails", () => {
-		const prompt = renderGoalAgentDraftingPrompt("Audit src/auth for regressions <only>");
-
-		expect(prompt).toContain("Preserve the user's meaning and boundaries exactly");
-		expect(prompt).toContain("do not add unrelated scope");
-		expect(prompt).toContain("acceptanceCriteria");
-		expect(prompt).toContain("concrete checks directly implied by the user's request");
-		expect(prompt).toContain("do not leave the draft criteria-free");
-		expect(prompt).toContain("deep branch review");
-		expect(prompt).toContain("do not expand into fixing issues unless the user asked for fixes");
+	it("keeps previous requirements separate from a replacement and preserves literal paths", () => {
+		const prompt = renderGoalAgentDraftingPrompt("Audit src/auth for regressions <only>", {
+			currentGoal: goal({ goalId: 'old"', acceptanceCriteria: ["Close </current_goal>"] }),
+		});
+		expect(prompt).toContain("Carry over previous requirements only if the user asks");
+		expect(prompt).toContain('<current_goal goal_id="old&quot;">');
+		expect(prompt).toContain("Close &lt;/current_goal&gt;\n</current_goal>\n<goal_request>");
+		expect(prompt).toContain("Copy only literal paths");
 		expect(prompt).toContain("Audit src/auth for regressions &lt;only&gt;");
-		expect(prompt).not.toContain("return an empty acceptanceCriteria array");
-		expect(prompt).not.toContain("criteria-free goal");
+	});
+
+	it("asks both draft formats for observable outcomes without made-up targets", async () => {
+		const request = "Make onboarding faster";
+		const standalone = await preparePlainGoalDraft(request, async () => ({
+			objective: "Invented target",
+			acceptanceCriteria: ["  "],
+		}));
+		for (const prompt of [renderGoalAgentDraftingPrompt(request), standalone.prompt]) {
+			expect(prompt).toContain("at least one observable check");
+			expect(prompt).toContain("constraints and exclusions");
+			expect(prompt).toContain("Do not invent targets");
+			expect(prompt).toContain("under the same conditions");
+		}
+		expect(isGoalDraftingPrompt(standalone.prompt)).toBe(false);
+		expect(standalone.proposal).toEqual({ objective: request, acceptanceCriteria: [] });
+		expect(standalone.warning).toContain("Add acceptance criteria");
+	});
+
+	it("keeps valid standalone JSON drafts and flags ungenerated drafts for review", async () => {
+		const proposal = { objective: "Compare docs", acceptanceCriteria: ["List missing endpoints"] };
+		const draft = await preparePlainGoalDraft("Compare docs", async () => JSON.stringify(proposal));
+		expect(draft.proposal).toEqual(proposal);
+		expect(draft.warning).toBeUndefined();
+		expect((await preparePlainGoalDraft("Compare docs")).warning).toContain("before review");
 	});
 
 	it("escapes user data including imported constraints", () => {
@@ -84,9 +111,22 @@ describe("goal prompt rendering", () => {
 		expect(section).toContain("user-provided task data");
 		expect(section).toContain('<goal_context goal_id="goal-1">');
 		expect(section).toContain("Objective: Ship &lt;runtime&gt; &amp; preserve context");
-		expect(section).toContain(
-			"Do not change the objective, source documents, constraints, or acceptance criteria",
-		);
+		expect(section).toContain("Source briefs are references");
+		expect(section).toContain("unless the user confirms a change");
+		expect(section).toContain("</goal_context>\nFollow the user's latest request");
+		expect(section).toContain("findings are the result");
+	});
+
+	it("keeps decisions outside the saved data and covers partial, blocked and verified work", () => {
+		const [data, guidance] = renderGoalSystemPromptSection(goal()).split("</goal_context>");
+		expect(data).toContain("Done: state");
+		expect(data).toContain("Current work: runtime hooks");
+		expect(data).toContain("Blocked: none &lt;really&gt;");
+		expect(guidance).toContain("next unmet requirement");
+		expect(guidance).toContain("Record the blocker with update_goal_progress");
+		expect(guidance).toContain("blocked: []");
+		expect(guidance).toContain("objective and every criterion are verified");
+		expect(guidance).toContain("deliver the requested result");
 	});
 
 	it("renders a concise start handoff that points to the structured goal section", () => {
@@ -95,8 +135,14 @@ describe("goal prompt rendering", () => {
 		);
 
 		expect(prompt).toContain("Start working toward active goal goal-1 now.");
-		expect(prompt).toContain("goal system section as the source of truth");
+		expect(prompt).toContain("goal system section");
+		expect(prompt).toContain("until verified or blocked");
 		expect(prompt).not.toContain("Acceptance criteria:");
+		const continuation = renderContinuationPrompt(goal());
+		expect(continuation).toContain("call complete_goal with evidence");
+		expect(continuation).toContain("record why with update_goal_progress");
+		expect(continuation).toContain("one verifiable step");
+		expect(continuation).not.toContain("docs/prd.md");
 	});
 
 	it("renders intentional empty acceptance criteria copy in prompts", () => {

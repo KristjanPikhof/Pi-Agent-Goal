@@ -7,10 +7,10 @@ import {
 	saveReviewedGoal,
 	type GoalWorkflowContext,
 } from "./commands.js";
-import { loadGoalState, saveGoalState, validateObjective } from "./state.js";
+import { normalizeProposal, normalizeStringList } from "./goal-prep.js";
+import { loadGoalState, saveGoalState } from "./state.js";
 import { applyGoalUi, renderGoalStatus } from "./ui.js";
 
-import type { GoalDraftProposal } from "./goal-prep.js";
 import type { GoalProgress, GoalSourceDoc, GoalState } from "./types.js";
 
 export const getGoalParams = Type.Object({}, { additionalProperties: false });
@@ -35,10 +35,10 @@ const getGoalOutput = Type.Object({
 });
 export const createGoalParams = Type.Object(
 	{
-		objective: Type.String({ description: "The concrete user-approved objective to start pursuing." }),
+		objective: Type.String({ description: "The approved objective to save." }),
 		explicit_request: Type.Boolean({
 			description:
-				"Must be true only when the user or system/developer instructions explicitly requested a goal.",
+				"True only when the user or system/developer instructions explicitly authorize saving this goal.",
 		}),
 		source_paths: Type.Optional(
 			Type.Array(Type.String(), {
@@ -55,24 +55,21 @@ export const createGoalParams = Type.Object(
 );
 export const proposeGoalDraftParams = Type.Object(
 	{
-		objective: Type.String({ description: "The concise objective for the proposed /goal draft." }),
+		objective: Type.String({ description: "Requested outcome, including constraints and exclusions." }),
 		description: Type.Optional(
-			Type.String({
-				description:
-					"Optional short context summary for result metadata; not persisted unless folded into objective or acceptance criteria.",
-			}),
+			Type.String({ description: "Unsaved note. Put all requirements in objective or acceptanceCriteria." }),
 		),
 		acceptanceCriteria: Type.Array(Type.String(), {
-			description: "Concrete, editable completion checks directly implied by the user's request.",
+			description: "Observable results that demonstrate the requested outcomes and constraints.",
 			minItems: 1,
 		}),
 		sourcePaths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Optional source paths explicitly associated with this goal draft.",
+				description: "Literal paths from the request only. Use [] if none were given.",
 			}),
 		),
 		startImmediately: Type.Optional(
-			Type.Boolean({ description: "True when the draft should offer Start as the intended action." }),
+			Type.Boolean({ description: "Records --start intent only. The user must still choose Start." }),
 		),
 		draftId: Type.Optional(Type.String({ description: "Optional model-generated draft correlation id." })),
 		commandId: Type.Optional(Type.String({ description: "Optional /goal drafting command correlation id." })),
@@ -81,30 +78,35 @@ export const proposeGoalDraftParams = Type.Object(
 );
 export const completeGoalParams = Type.Object(
 	{
-		evidence: Type.Optional(Type.String({ description: "Evidence that the goal is complete." })),
+		evidence: Type.String({
+			description: "What you verified for the objective and each criterion, with observed results.",
+			minLength: 1,
+		}),
 	},
 	{ additionalProperties: false },
 );
 export const updateGoalProgressParams = Type.Object(
 	{
-		done: Type.Optional(Type.Array(Type.String(), { description: "Completed progress items." })),
-		current: Type.Optional(Type.String({ description: "Current work item." })),
-		blocked: Type.Optional(Type.Array(Type.String(), { description: "Current blockers." })),
-		summary: Type.Optional(Type.String({ description: "Short progress summary." })),
+		done: Type.Optional(
+			Type.Array(Type.String(), { description: "All completed items, including earlier work." }),
+		),
+		current: Type.Optional(
+			Type.String({ description: "Current or next concrete step. Use an empty string to clear." }),
+		),
+		blocked: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "Unresolved blockers that stop automatic work and completion. Use [] once resolved.",
+			}),
+		),
+		summary: Type.Optional(Type.String({ description: "What changed and how you verified it." })),
 	},
 	{ additionalProperties: false, minProperties: 1 },
 );
 
-export const proposeGoalDraftPromptSnippet =
-	"Use propose_goal_draft to draft a reviewable /goal proposal exactly once; do not persist it directly.";
+export const proposeGoalDraftPromptSnippet = "Open a /goal proposal for user review.";
 
 export const proposeGoalDraftPromptGuidelines = [
-	"Use propose_goal_draft for plain /goal drafting turns that need user review before anything is saved.",
-	"Preserve the user's meaning and boundaries; do not invent unrelated scope or silently drop constraints.",
-	"Provide objective and editable acceptanceCriteria with concrete completion checks directly implied by the request; include description only as optional non-persisted context metadata.",
-	"Do not leave acceptanceCriteria empty for the drafting flow; if details are uncertain, make the uncertainty explicit rather than creating unrelated checks.",
-	"Call propose_goal_draft exactly once instead of replying with the draft in prose.",
-	"Do not use create_goal for this flow: create_goal persists an already-approved goal after explicit authorization, while propose_goal_draft only opens review.",
+	"For plain /goal drafts, call propose_goal_draft once and wait for review. Only Start saves the draft.",
 ] as const;
 
 export type CreateGoalToolInput = Static<typeof createGoalParams>;
@@ -134,11 +136,7 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		outputSchema: getGoalOutput,
 		label: "Get Goal",
 		description: "Get the current long-running goal state and source paths.",
-		promptSnippet:
-			"Use get_goal to read the current /goal state, status, progress, acceptance criteria, and source paths.",
-		promptGuidelines: [
-			"Use get_goal when you need the current long-running objective before acting on goal state.",
-		],
+		promptSnippet: "Read the saved goal, criteria, progress and source paths when needed.",
 		executionMode: "sequential",
 		parameters: getGoalParams,
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
@@ -154,12 +152,10 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		exposure: "model-only",
 		label: "Create Goal",
 		description:
-			"Create a goal only when explicitly requested by the user or system/developer instructions. Refuses if a goal exists.",
-		promptSnippet: "Use create_goal to persist a user-approved /goal only when no goal exists.",
+			"Save an already approved goal on explicit user or system/developer request. Refuses if a goal exists.",
+		promptSnippet: "Save an explicitly approved goal when none exists.",
 		promptGuidelines: [
-			"Use create_goal only when the user or system/developer instructions explicitly ask to persist an already-approved goal; do not infer goals from ordinary tasks.",
-			"Do not use create_goal for agent-drafted /goal proposals; use propose_goal_draft so the user can review objective and acceptance criteria first.",
-			"create_goal refuses if a goal already exists; do not use it to rewrite an existing objective.",
+			"Use create_goal only with explicit permission to save. Ordinary tasks and draft requests give no such permission.",
 		],
 		executionMode: "sequential",
 		parameters: createGoalParams,
@@ -204,12 +200,8 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		exposure: "model-only",
 		label: "Complete Goal",
 		description:
-			"Mark the active goal complete only when the objective is achieved and no required work remains.",
-		promptSnippet: "Use complete_goal to mark the current /goal complete with evidence.",
-		promptGuidelines: [
-			"Use complete_goal only when the active goal is achieved and no required work remains; include evidence when possible.",
-			"complete_goal cannot pause, resume, replace, or rewrite the goal objective.",
-		],
+			"Mark an active goal complete with evidence after verifying every requirement and resolving all blockers.",
+		promptSnippet: "Finish a verified goal with evidence, then report the result to the user.",
 		executionMode: "sequential",
 		parameters: completeGoalParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -233,11 +225,8 @@ export function registerGoalTools(pi: ExtensionAPI, onDraftReview: (goalId?: str
 		name: "update_goal_progress",
 		label: "Update Goal Progress",
 		description:
-			"Update execution progress for the active goal without changing objective, source docs, or criteria.",
-		promptSnippet: "Use update_goal_progress to update /goal progress fields only.",
-		promptGuidelines: [
-			"Use update_goal_progress only for meaningful implementation progress; it cannot rewrite objective, source docs, or acceptance criteria.",
-		],
+			"Record meaningful progress on an active goal. Supplied fields replace previous values, including lists. Omitted fields stay unchanged.",
+		promptSnippet: "Record results, the next step or blockers. Supplied lists replace saved lists.",
 		executionMode: "sequential",
 		parameters: updateGoalProgressParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -323,8 +312,7 @@ export async function executeProposeGoalDraft(
 	// A declined or failed review must not restart the previous goal.
 	onDraftReview();
 	signal?.throwIfAborted();
-	const proposal = normalizeProposal(params, "generated");
-	const sourcePaths = normalizeStringList(params.sourcePaths);
+	const proposal = { ...normalizeProposal(params), sourcePaths: normalizeStringList(params.sourcePaths) };
 	const draftId = params.draftId?.trim() || undefined;
 	const commandId = params.commandId?.trim() || undefined;
 
@@ -347,17 +335,16 @@ export async function executeProposeGoalDraft(
 	if (!action) return cancelledDraft(current, "replacement_not_confirmed");
 	const review = await reviewGoalProposal(workflow, proposal, signal);
 	if (!review) return cancelledDraft(current, "user_cancelled");
-	const reviewed = normalizeProposal(review, "reviewed");
 
 	signal?.throwIfAborted();
 	const next = saveReviewedGoal(pi, workflow, {
 		current,
-		proposal: reviewed,
+		proposal: review,
 		action,
-		sourceDocs: sourceDocsFromPaths(sourcePaths),
+		sourceDocs: sourceDocsFromPaths(review.sourcePaths),
 	});
 	if (!next) {
-		throw goalToolError("Goal changed before saving. No goal was saved.", "stale_goal");
+		throw Object.assign(new Error("Goal changed before saving. No goal was saved."), { code: "stale_goal" });
 	}
 
 	onDraftReview(next.goalId);
@@ -388,21 +375,36 @@ export function executeCompleteGoal(
 		return refusalResult("Only active goals can be completed.", "goal_inactive", current);
 
 	const evidence = params.evidence?.trim();
+	if (!evidence) {
+		return refusalResult(
+			"Provide evidence for the objective and each criterion.",
+			"missing_evidence",
+			current,
+		);
+	}
+	if (current.progress.blocked.length) {
+		return refusalResult(
+			"The goal has saved blockers. Once resolved, call update_goal_progress with blocked: [] before completing.",
+			"blocked",
+			current,
+		);
+	}
 	const next = saveGoalState(
 		pi,
 		{
 			action: "complete",
 			goalId: current.goalId,
 			now: Date.now(),
-			reason: evidence ? `Completed with evidence: ${evidence}` : "Completed by complete_goal.",
+			reason: `Completed with evidence: ${evidence}`,
 		},
 		current,
 	);
 	applyGoalUi(ctx, next);
 	return {
-		content: [{ type: "text", text: evidence ? `Goal complete. Evidence: ${evidence}` : "Goal complete." }],
+		content: [
+			{ type: "text", text: `Goal complete. Give the user the requested result now.\nEvidence: ${evidence}` },
+		],
 		details: { goal: next, evidence },
-		terminate: true,
 	};
 }
 
@@ -419,9 +421,9 @@ export function executeUpdateGoalProgress(
 		return refusalResult("Only active goals can receive progress updates.", "goal_inactive", current);
 
 	const progress: Partial<GoalProgress> = {
-		done: params.done,
+		done: params.done && normalizeStringList(params.done),
 		current: params.current,
-		blocked: params.blocked,
+		blocked: params.blocked && normalizeStringList(params.blocked),
 		lastSummary: params.summary,
 	};
 	const next = saveGoalState(
@@ -480,7 +482,10 @@ export function formatCompleteGoalToolResult(
 	result: GoalToolResult & { isError?: boolean },
 	theme?: GoalTheme,
 ): string {
-	return result.isError ? formatGoalToolResult(result, theme) : "";
+	if (!result.isError && result.content[0]?.text.startsWith("Goal complete.")) {
+		return styleTheme(theme, "success", "✓ Goal complete");
+	}
+	return formatGoalToolResult(result, theme);
 }
 
 function refusalResult(message: string, code: string, goal?: GoalState): GoalToolResult {
@@ -488,10 +493,6 @@ function refusalResult(message: string, code: string, goal?: GoalState): GoalToo
 		content: [{ type: "text", text: message }],
 		details: { status: "refused", reason: code, goal },
 	};
-}
-
-function goalToolError(message: string, code: string): Error {
-	return Object.assign(new Error(message), { code });
 }
 
 function isSuccessfulGoalToolText(text: string): boolean {
@@ -517,7 +518,7 @@ function goalToolTitle(toolName: string): string {
 		case "propose_goal_draft":
 			return "Propose goal draft";
 		case "complete_goal":
-			return "✓ Complete goal";
+			return "Complete goal";
 		case "update_goal_progress":
 			return "Update goal progress";
 		default:
@@ -525,16 +526,17 @@ function goalToolTitle(toolName: string): string {
 	}
 }
 
-function formatGoalProgressCallBody(input?: Partial<UpdateGoalProgressToolInput>): string | undefined {
-	const summary = input?.summary?.trim();
-	if (summary) return summary;
-	const current = input?.current?.trim();
-	if (current) return current;
+function formatGoalProgressCallBody(input?: Partial<UpdateGoalProgressToolInput>): string {
+	const lines = [];
+	const summary = input?.summary?.trim() || input?.current?.trim();
 	const done = normalizeStringList(input?.done);
-	if (done.length > 0) return `Done: ${done.join("; ")}`;
-	const blocked = normalizeStringList(input?.blocked);
-	if (blocked.length > 0) return `Blocked: ${blocked.join("; ")}`;
-	return undefined;
+	if (summary) lines.push(summary);
+	else if (done.length) lines.push(`Done: ${done.join("; ")}`);
+	if (input?.blocked) {
+		const blocked = normalizeStringList(input.blocked);
+		lines.push(blocked.length ? `Blocked: ${blocked.join("; ")}` : "Blockers cleared");
+	}
+	return lines.join("\n");
 }
 
 function cancelledDraft(
@@ -546,32 +548,6 @@ function cancelledDraft(
 		details: { status: "cancelled", reason, goal },
 		terminate: true,
 	};
-}
-
-function normalizeProposal(proposal: GoalDraftProposal, stage: "generated" | "reviewed"): GoalDraftProposal {
-	let objective: string;
-	try {
-		objective = validateObjective(proposal.objective);
-	} catch {
-		throw goalToolError(
-			stage === "generated" ? "Goal draft objective is required." : "Edited goal objective is required.",
-			"invalid_objective",
-		);
-	}
-	const acceptanceCriteria = normalizeStringList(proposal.acceptanceCriteria);
-	if (acceptanceCriteria.length === 0) {
-		throw goalToolError(
-			stage === "generated"
-				? "Goal draft must include at least one non-empty acceptance criterion."
-				: "Edited goal draft must include at least one acceptance criterion.",
-			"invalid_acceptance_criteria",
-		);
-	}
-	return { objective, acceptanceCriteria };
-}
-
-function normalizeStringList(values?: string[]): string[] {
-	return [...new Set((values ?? []).map((item) => item.trim()).filter((item) => item.length > 0))];
 }
 
 function sourceDocsFromPaths(paths?: string[]): GoalSourceDoc[] {

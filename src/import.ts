@@ -49,6 +49,7 @@ interface ExtractedDoc {
 export interface EditableGoalDraft {
 	objective: string;
 	acceptanceCriteria: string[];
+	sourcePaths?: string[];
 }
 
 export class GoalImportError extends Error {
@@ -121,8 +122,10 @@ export function parseEditableGoalDraft(content: string): EditableGoalDraft {
 	if (!objective) {
 		throw new GoalImportError("Goal draft must include a non-empty Objective section.");
 	}
+	const paths = sections.get("source paths");
 	return {
 		objective,
+		...(paths ? { sourcePaths: unique(paths.map((line) => line.replace(/^\s*[-*+]\s+/, ""))) } : {}),
 		acceptanceCriteria: editableListValues(sections, [
 			"acceptance criteria",
 			"acceptance",
@@ -133,10 +136,10 @@ export function parseEditableGoalDraft(content: string): EditableGoalDraft {
 }
 
 export function renderEditableGoalDraft(input: EditableGoalDraft): string {
-	const acceptanceCriteria = input.acceptanceCriteria.map((item) => `- ${item}`).join("\n");
-	return [`# Objective`, input.objective, ``, `# Acceptance criteria`, acceptanceCriteria]
-		.join("\n")
-		.trimEnd();
+	const lines = ["# Objective", input.objective, ""];
+	if (input.sourcePaths) lines.push("# Source paths", ...input.sourcePaths.map((path) => `- ${path}`), "");
+	lines.push("# Acceptance criteria", ...input.acceptanceCriteria.map((item) => `- ${item}`));
+	return lines.join("\n").trimEnd();
 }
 
 export function resolveImportPath(inputPath: string, cwd: string): string {

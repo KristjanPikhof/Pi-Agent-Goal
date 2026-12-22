@@ -1,6 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { GoalDraftProposal } from "./goal-prep.js";
-import { importGoalSources, parseEditableGoalDraft, renderEditableGoalDraft } from "./import.js";
+import { normalizeProposal, type GoalDraftProposal } from "./goal-prep.js";
+import {
+	importGoalSources,
+	parseEditableGoalDraft,
+	renderEditableGoalDraft,
+	type EditableGoalDraft,
+} from "./import.js";
 import { renderGoalAgentDraftingPrompt, renderGoalStartPrompt } from "./prompts.js";
 import { loadGoalState, saveGoalState, validateObjective } from "./state.js";
 import {
@@ -169,42 +174,40 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 
 	const tokens = trimmed.split(/\s+/);
 	const kind = CONTROL_COMMANDS.find((command) => command === tokens[0]);
-	if (kind === "import") return parseImportCommand(trimmed.slice(kind.length));
+	if (kind === "import") return parseGoalArgument(trimmed.slice(kind.length), "import");
+	if (!kind) return parseGoalArgument(trimmed, "create");
 	const flags = new Set(tokens);
 	if (kind === "start") flags.add("--start");
-	if (kind) return { kind, ...commandFlags(flags) };
-
-	const objective = tokens
-		.filter((token) => !RECOGNIZED_FLAGS.has(token))
-		.join(" ")
-		.trim();
-	return { kind: "create", objective, ...commandFlags(flags) };
+	return { kind, ...commandFlags(flags) };
 }
 
-function parseImportCommand(args: string): ParsedGoalCommand {
+function parseGoalArgument(args: string, kind: "create" | "import"): ParsedGoalCommand {
 	const flags = new Set<string>();
-	let path = "";
+	let text = "";
 	for (let offset = 0; offset < args.length; ) {
 		let start = offset;
 		while (start < args.length && /\s/.test(args[start])) start++;
-		const token = readImportToken(args, start);
+		const token = readGoalToken(args, start, kind);
 		if (!token) return { kind: "import", path: "", ...commandFlags(new Set()) };
 
 		// Only the entire unquoted token can grant approval or request a start.
 		const raw = args.slice(start, token.end);
 		if (RECOGNIZED_FLAGS.has(raw)) flags.add(raw);
-		else path += (path ? args.slice(offset, start) : "") + token.value;
+		else text += (text ? args.slice(offset, start) : "") + (kind === "import" ? token.value : raw);
 		offset = token.end;
 	}
-	return { kind: "import", path, ...commandFlags(flags) };
+	return kind === "import"
+		? { kind, path: text, ...commandFlags(flags) }
+		: { kind, objective: text, ...commandFlags(flags) };
 }
 
-function readImportToken(args: string, start: number) {
+function readGoalToken(args: string, start: number, kind: "create" | "import") {
 	let value = "";
 	let end = start;
 	while (end < args.length && !/\s/.test(args[end])) {
 		const char = args[end++];
-		if (char !== '"' && char !== "'") {
+		// In prose, quotes inside words (don't, 12") are literal. Import paths allow quoted fragments.
+		if ((char !== '"' && char !== "'") || (kind === "create" && end !== start + 1)) {
 			value += char;
 			continue;
 		}
@@ -215,7 +218,7 @@ function readImportToken(args: string, start: number) {
 			continue;
 		}
 		// Preserve a lone apostrophe inside a word such as team's.
-		if (char === "'" && value && /\w/.test(args[end] ?? "")) value += char;
+		if (kind === "create" || (char === "'" && value && /\w/.test(args[end] ?? ""))) value += char;
 		else return undefined;
 	}
 	return { value, end };
@@ -227,6 +230,13 @@ function commandFlags(flags: Set<string>) {
 		replace: flags.has("--replace"),
 		start: flags.has("--start"),
 	};
+}
+
+function previewImportItems(label: string, items: string[]): string[] {
+	const shown = items.slice(0, 3);
+	const lines = [`${label}: ${items.length}`, ...shown.map((item) => `- ${item}`)];
+	if (items.length > shown.length) lines.push(`- ${items.length - shown.length} more in the source docs`);
+	return lines;
 }
 
 function loadImportTarget(ctx: GoalCommandContext): GoalState | null {
@@ -259,12 +269,13 @@ async function importGoal(
 				return;
 			}
 			const summary = [
-				`Objective: ${objective}`,
+				current ? `Keep objective: ${current.objective}` : `Objective: ${objective}`,
 				`Source docs: ${paths}`,
-				`Acceptance criteria: ${acceptanceCriteria.length}`,
-				`Constraints: ${constraints.length}`,
+				...previewImportItems("Acceptance criteria", acceptanceCriteria),
+				...previewImportItems("Constraints", constraints),
 				`Risks: ${imported.risks.length}`,
 				`Open questions: ${imported.openQuestions.length}`,
+				...(parsed.start ? ["Start work after import: yes"] : []),
 			].join("\n");
 			const ok = await ctx.ui.confirm(
 				current ? "Import docs into current goal?" : "Create goal from import?",
@@ -598,28 +609,38 @@ async function confirmThenMutate(
 
 export async function reviewGoalProposal(
 	ctx: GoalWorkflowContext,
-	initialProposal: GoalDraftProposal,
+	initialProposal: EditableGoalDraft,
 	signal?: AbortSignal,
-): Promise<GoalDraftProposal | null> {
+): Promise<EditableGoalDraft | null> {
 	let proposal = initialProposal;
 
 	while (true) {
 		signal?.throwIfAborted();
-		const title =
-			proposal === initialProposal
-				? "Review generated goal proposal"
-				: `Review edited goal proposal\n${renderEditableGoalDraft(proposal)}`;
-		const choice = await ctx.ui.select?.(title, ["Start", "Edit", "Cancel"], { signal });
+		// Pi's TUI already shows the original tool arguments above the selector.
+		const lines = [];
+		if (proposal !== initialProposal || ctx.mode !== "tui") {
+			lines.push(renderEditableGoalDraft(proposal));
+		}
+		lines.push("Check the outcome, constraints and source paths. Start saves this goal and begins work.");
+		const choice = await ctx.ui.select?.(lines.join("\n"), ["Start", "Edit", "Cancel"], { signal });
 		if (choice === "Start") return proposal;
 		if (choice === "Cancel" || choice === undefined) return null;
 		if (choice !== "Edit") continue;
 
-		const edited = await ctx.ui.editor("Edit goal proposal", renderEditableGoalDraft(proposal));
-		if (edited === undefined) continue;
-		try {
-			proposal = parseEditableGoalDraft(edited);
-		} catch (error) {
-			ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+		let text = renderEditableGoalDraft(proposal);
+		let title = "Edit goal proposal";
+		while (true) {
+			signal?.throwIfAborted();
+			const edited = await ctx.ui.editor(title, text);
+			if (edited === undefined) break;
+			try {
+				const draft = parseEditableGoalDraft(edited);
+				proposal = { ...normalizeProposal(draft), sourcePaths: draft.sourcePaths ?? [] };
+				break;
+			} catch (error) {
+				title = error instanceof Error ? error.message : String(error);
+				text = edited;
+			}
 		}
 	}
 }
