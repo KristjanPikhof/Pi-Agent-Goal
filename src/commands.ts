@@ -169,7 +169,8 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 
 	const tokens = trimmed.split(/\s+/);
 	const [first = ""] = tokens;
-	const flags = new Set(tokens.filter((token) => token.startsWith("-")));
+	if (first === "import") return parseImportCommand(trimmed.slice(first.length));
+	const flags = new Set(tokens);
 	const confirmed = flags.has("--yes") || flags.has("-y");
 	const replace = flags.has("--replace");
 	const start = flags.has("--start");
@@ -181,20 +182,39 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 	if (first === "start") return { kind: "start", confirmed, replace, start: true };
 	if (first === "clear") return { kind: "clear", confirmed, replace, start };
 	if (first === "complete") return { kind: "complete", confirmed, replace, start };
-	if (first === "import") {
-		const pathArg = tokens
-			.slice(1)
-			.filter((token) => !token.startsWith("-"))
-			.join(" ")
-			.trim();
-		return { kind: "import", path: pathArg, confirmed, replace, start };
-	}
 
 	const objective = tokens
 		.filter((token) => !RECOGNIZED_FLAGS.has(token))
 		.join(" ")
 		.trim();
 	return { kind: "create", objective, confirmed, replace, start };
+}
+
+function parseImportCommand(args: string): ParsedGoalCommand {
+	const flags = new Set<string>();
+	let path = "";
+	// Retain the original separators. Quoted text is always part of the filename.
+	for (const [, space, token] of args.matchAll(/(\s*)("[^"]*"?|'[^']*'?|\S+)/g)) {
+		if (RECOGNIZED_FLAGS.has(token)) {
+			flags.add(token);
+			continue;
+		}
+		if (path) path += space;
+		if (token.startsWith('"') || token.startsWith("'")) {
+			if (token.length < 2 || token.at(-1) !== token[0]) {
+				path = "";
+				break;
+			}
+			path += token.slice(1, -1);
+		} else path += token;
+	}
+	return {
+		kind: "import",
+		path,
+		confirmed: flags.has("--yes") || flags.has("-y"),
+		replace: flags.has("--replace"),
+		start: flags.has("--start"),
+	};
 }
 
 async function importGoal(
