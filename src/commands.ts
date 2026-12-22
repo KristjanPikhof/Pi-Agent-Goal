@@ -184,35 +184,41 @@ export function parseGoalCommand(args: string): ParsedGoalCommand {
 function parseImportCommand(args: string): ParsedGoalCommand {
 	const flags = new Set<string>();
 	let path = "";
-	for (let i = 0; i < args.length; ) {
-		const separator = i;
-		while (i < args.length && /\s/.test(args[i])) i++;
-		const start = i;
-		let token = "";
-		while (i < args.length && !/\s/.test(args[i])) {
-			const char = args[i++];
-			if (char !== '"' && char !== "'") {
-				token += char;
-				continue;
-			}
-			const end = args.indexOf(char, i);
-			if (end === -1) {
-				// Preserve a lone apostrophe inside a word such as team's.
-				if (char === "'" && token && /\w/.test(args[i] ?? "")) {
-					token += char;
-					continue;
-				}
-				return { kind: "import", path: "", ...commandFlags(new Set()) };
-			}
-			token += args.slice(i, end);
-			i = end + 1;
-		}
+	for (let offset = 0; offset < args.length; ) {
+		let start = offset;
+		while (start < args.length && /\s/.test(args[start])) start++;
+		const token = readImportToken(args, start);
+		if (!token) return { kind: "import", path: "", ...commandFlags(new Set()) };
+
 		// Only the entire unquoted token can grant approval or request a start.
-		const raw = args.slice(start, i);
+		const raw = args.slice(start, token.end);
 		if (RECOGNIZED_FLAGS.has(raw)) flags.add(raw);
-		else path += (path ? args.slice(separator, start) : "") + token;
+		else path += (path ? args.slice(offset, start) : "") + token.value;
+		offset = token.end;
 	}
 	return { kind: "import", path, ...commandFlags(flags) };
+}
+
+function readImportToken(args: string, start: number) {
+	let value = "";
+	let end = start;
+	while (end < args.length && !/\s/.test(args[end])) {
+		const char = args[end++];
+		if (char !== '"' && char !== "'") {
+			value += char;
+			continue;
+		}
+		const closing = args.indexOf(char, end);
+		if (closing >= 0) {
+			value += args.slice(end, closing);
+			end = closing + 1;
+			continue;
+		}
+		// Preserve a lone apostrophe inside a word such as team's.
+		if (char === "'" && value && /\w/.test(args[end] ?? "")) value += char;
+		else return undefined;
+	}
+	return { value, end };
 }
 
 function commandFlags(flags: Set<string>) {
