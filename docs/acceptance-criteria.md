@@ -12,14 +12,13 @@ Status key:
 
 | Criterion                                                                 | Status                                                        |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Release version is `2026.9.21`.                                           | Automated by package metadata and docs review                 |
+| Version `2026.12.22` has a matching entry at `pi.changelogPath`.          | Installed package check                                       |
 | Runtime requires Node.js `>=22.19.0`.                                     | Automated by package metadata and docs review                 |
-| Coding-agent peer range is `>=0.86.0 <0.87.0`.                            | Automated by package metadata and tests                       |
-| Pi TUI peer range is `>=0.86.0 <0.87.0`.                                  | Automated by package metadata and tests                       |
-| Development validation targets Pi packages `^0.86.1`.                     | Automated by package metadata and tests                       |
-| Package smoke covers minimum peers and the 0.86.1 development baseline.   | Automated by `npm run smoke:package`                          |
+| Coding agent, TUI and TypeBox use wildcard peers.                         | Package metadata tests                                        |
+| Development dependencies target Pi packages `^1.11.0`.                    | Package metadata tests                                        |
+| The installed tarball loads with Pi and Pi TUI `1.11.0`.                  | `npm run smoke:package`                                       |
 | Package includes `extensions`, `src`, `README.md`, `docs`, and `LICENSE`. | Automated by `npm pack --dry-run` and `npm run smoke:package` |
-| Internal docs links are relative.                                         | Automated by package smoke and docs review                    |
+| Internal docs links are relative.                                         | Docs review                                                   |
 
 ## Command behavior
 
@@ -34,7 +33,7 @@ Status key:
 | Recognized flags such as `--replace` and `--start` are stripped from the objective wherever they appear.                | Automated                                      |
 | Replacing an existing goal requires confirmation or `--replace` where appropriate.                                      | Automated                                      |
 | `/goal start` queues one explicit handoff for the current active goal.                                                  | Automated                                      |
-| `--start` opts create, import, and resume flows into immediate start.                                                   | Automated                                      |
+| Start in draft review saves the goal and schedules a fresh run with the accepted objective.                             | SDK test                                       |
 | Non-interactive immediate start requires an approved path such as import with `--yes --start` or resume with `--start`. | Automated                                      |
 | Plain non-interactive `/goal <objective> --start` only queues drafting/review and does not save or start by itself.     | Automated                                      |
 | `/goal edit` requires an existing goal and persists confirmed edits.                                                    | Automated with harness editor                  |
@@ -50,6 +49,7 @@ Status key:
 | Criterion                                                                                                                                   | Status    |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | `/goal import <file>` reads PRD, markdown, and text files.                                                                                  | Automated |
+| Quoted flags stay literal. Paths retain leading dashes, `@`, repeated spaces and Unicode spaces.                                            | Automated |
 | File import extracts objective, constraints, acceptance criteria, source paths, risks, and open questions where headings are present.       | Automated |
 | `/goal import <directory>` scans supported docs and skips generated/vendor directories.                                                     | Automated |
 | Directory import fails clearly when supported docs exceed `maxFiles`; it does not silently truncate.                                        | Automated |
@@ -63,19 +63,20 @@ Status key:
 
 ## Model tools
 
-| Criterion                                                                                                                         | Status                        |
-| --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `get_goal` returns current goal state and source paths.                                                                           | Automated                     |
-| `create_goal` works only with explicit approval and fails if a goal already exists.                                               | Automated                     |
-| `propose_goal_draft` is the review-only path for agent-drafted `/goal` proposals.                                                 | Automated                     |
-| `propose_goal_draft` saves only after Start.                                                                                      | Automated                     |
-| `propose_goal_draft` returns `review_ui_unavailable` and saves nothing when review UI is missing.                                 | Automated                     |
-| `complete_goal` can only mark the current active goal complete.                                                                   | Automated                     |
-| `complete_goal` and `update_goal_progress` reject paused goals.                                                                   | Automated                     |
-| The model cannot silently rewrite objective, source docs, constraints, or acceptance criteria.                                    | Automated by schema and tests |
-| Tool results include enough details for state reconstruction and UI rendering.                                                    | Automated                     |
-| Tool renderers are concise and readable.                                                                                          | Automated                     |
-| Expected denials return soft refusals with `details.status: "refused"`; invalid input and unexpected failures remain hard errors. | Automated                     |
+| Criterion                                                                                                                                         | Status                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `get_goal` returns current goal state and source paths.                                                                                           | Automated                     |
+| In Codemode-only sessions the model can call review, creation and completion directly. Scripts can update progress and read structured goal data. | SDK test                      |
+| `create_goal` works only with explicit approval and fails if a goal already exists.                                                               | Automated                     |
+| `propose_goal_draft` is the review-only path for agent-drafted `/goal` proposals.                                                                 | Automated                     |
+| `propose_goal_draft` saves only after Start.                                                                                                      | Automated                     |
+| `propose_goal_draft` returns `review_ui_unavailable` and saves nothing when review UI is missing.                                                 | Automated                     |
+| `complete_goal` can only mark the current active goal complete.                                                                                   | Automated                     |
+| `complete_goal` and `update_goal_progress` reject paused goals.                                                                                   | Automated                     |
+| The model cannot silently rewrite objective, source docs, constraints, or acceptance criteria.                                                    | Automated by schema and tests |
+| Tool results include enough details for state reconstruction and UI rendering.                                                                    | Automated                     |
+| Tool renderers are concise and readable.                                                                                                          | Automated                     |
+| Expected denials return soft refusals with `details.status: "refused"`; invalid input and unexpected failures remain hard errors.                 | Automated                     |
 
 ## Runtime, theme, and UI
 
@@ -95,21 +96,21 @@ Status key:
 
 ## System context, state, and compaction
 
-| Criterion                                                                                                        | Status                                                       |
-| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Active goals populate a short `goal` system section before turns.                                                | Automated                                                    |
-| Paused, complete, or cleared goals do not populate active-goal system context.                                   | Automated                                                    |
-| System context includes objective, acceptance criteria, source paths/briefs, progress summary, and safety rules. | Automated                                                    |
-| Stale legacy goal context from older branches or replaced goals is filtered out.                                 | Automated                                                    |
-| Canonical state is persisted as Pi custom entries inside the session.                                            | Automated                                                    |
-| State reconstructs from `ctx.sessionManager.getBranch()`.                                                        | Automated                                                    |
-| Branch navigation shows selected-branch state, not global latest state.                                          | Automated with branch fixtures, live `/tree` is manual smoke |
-| Replacing a goal produces a new `goalId`.                                                                        | Automated                                                    |
-| Stale updates for previous `goalId`s are ignored.                                                                | Automated                                                    |
-| Manual `/compact` preserves objective, criteria, source brief, and progress.                                     | Hook automated, live command is manual smoke                 |
-| Auto-compaction preserves the same state.                                                                        | Hook automated, live auto-compaction is manual smoke         |
-| After compaction, `/goal status` still works from canonical entries.                                             | Automated by reconstruction, live command is manual smoke    |
-| After compaction, the next model turn receives correct short goal context.                                       | Automated by hook/context tests, live turn is manual smoke   |
+| Criterion                                                                                                   | Status                                                       |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Active goals populate a short `goal` system section before turns.                                           | Automated                                                    |
+| Paused, complete, or cleared goals do not populate active-goal system context.                              | Automated                                                    |
+| System context includes objective, criteria, escaped constraints, source briefs, progress and safety rules. | Automated                                                    |
+| All legacy hidden goal messages are filtered, including snapshots with the current ID.                      | SDK test                                                     |
+| Canonical state is persisted as Pi custom entries inside the session.                                       | Automated                                                    |
+| State reconstructs from `ctx.sessionManager.getBranch()`.                                                   | Automated                                                    |
+| Branch navigation shows selected-branch state, not global latest state.                                     | Automated with branch fixtures, live `/tree` is manual smoke |
+| Replacing a goal produces a new `goalId`.                                                                   | Automated                                                    |
+| Stale updates for previous `goalId`s are ignored.                                                           | Automated                                                    |
+| Repeated native compaction retains conversation summaries, instructions and branch state.                   | SDK test, live `/compact` is manual smoke                    |
+| Auto-compaction preserves the same state.                                                                   | Manual smoke                                                 |
+| After compaction, `/goal status` still works from canonical entries.                                        | Automated by reconstruction, live command is manual smoke    |
+| After compaction, the next model turn receives correct short goal context.                                  | Automated by hook/context tests, live turn is manual smoke   |
 
 ## Continuation and Codex parity
 
@@ -118,6 +119,7 @@ Status key:
 | Explicit start handoff remains separate from automatic idle continuation.                                                                                                | Source review |
 | `/goal start` and `--start` do not enable background work.                                                                                                               | Source review |
 | Continuation finalizes and schedules on `agent_settled`, not `agent_end`, after retries and queued continuations settle.                                                 | Automated     |
+| Aborts, terminal errors, declined replacement and cancelled reviews prevent automatic work.                                                                              | SDK test      |
 | Runtime continuation only runs when the goal is active, Pi is idle, and no pending user messages exist.                                                                  | Automated     |
 | Continuation re-checks `goalId` before queuing and before starting work.                                                                                                 | Automated     |
 | Continuation stops on no progress, completion, pause, clear, user interrupt, replacement, duplicate queue, pending messages, busy state, disabled flag, or max-turn cap. | Automated     |
@@ -140,26 +142,24 @@ npm run smoke:pi
 npm run smoke:package
 ```
 
-`npm run smoke:package` derives its minimum pairing from the peer dependency floors and its latest validated pairing from the development dependencies. Environment overrides run one custom pairing for targeted checks.
+`npm run smoke:package` installs the baseline versions from the development dependencies. See [setup](setup.md#package-policy) for overrides.
 
-Live interactive TUI lifecycle checks are a **release-blocking evidence gap until recorded in a real terminal**. Do not count automated harness tests as proof for `/reload`, `/resume`, `/tree`, `/fork`, `/compact`, or the visible widget in a real TUI session.
+Each release requires a real terminal check for `/reload`, `/resume`, `/tree`, `/fork`, `/compact` and the visible widget. Record evidence separately from automated tests.
 
 ## Test coverage map
 
-| Area                                                                                                       | Status                                                          |
-| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| State reducer and branch reconstruction.                                                                   | Automated                                                       |
-| Doc extraction from PRD and docs folder.                                                                   | Automated                                                       |
-| Tool permission boundaries and `propose_goal_draft` Start/Edit/Cancel behavior.                            | Automated                                                       |
-| `/goal` command lifecycle.                                                                                 | Automated                                                       |
-| Reload, resume, tree, and fork reconstruction behavior.                                                    | Automated with simulated session events and branch fixtures     |
-| Compaction hook behavior.                                                                                  | Automated                                                       |
-| `agent_settled` finalization plus idle, no-progress, stale `goalId`, duplicate queue, and max-turn guards. | Automated                                                       |
-| Live TUI tests for `/reload`, `/resume`, `/tree`, `/fork`, `/compact`, and the visible active-goal widget. | **Blocked for release until manual smoke evidence is recorded** |
+| Area                                                                                                       | Status                                                      |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| State reducer and branch reconstruction.                                                                   | Automated                                                   |
+| Doc extraction from PRD and docs folder.                                                                   | Automated                                                   |
+| Tool permission boundaries and `propose_goal_draft` Start/Edit/Cancel behavior.                            | Automated                                                   |
+| `/goal` command lifecycle.                                                                                 | Automated                                                   |
+| Reload, resume, tree, and fork reconstruction behavior.                                                    | Automated with simulated session events and branch fixtures |
+| Native compaction, legacy context filtering, reviewed handoffs and Codemode.                               | Pi SDK with an offline provider                             |
+| `agent_settled` finalization plus idle, no-progress, stale `goalId`, duplicate queue, and max-turn guards. | Automated                                                   |
+| Live TUI tests for `/reload`, `/resume`, `/tree`, `/fork`, `/compact`, and the visible active-goal widget. | Manual release check                                        |
 
 ## Manual session lifecycle smoke checklist
-
-Automation covers reducer, command parsing, import safety and merge behavior, tools, goal system context, compaction hooks, continuation guards, UI renderers, and branch-shaped reconstruction. It does not prove the live TUI.
 
 Before release, run these checks in a real TUI session and record command sequence, expected state, observed result, Pi/package version, terminal mode, and screenshots or transcript snippets when available.
 
@@ -179,8 +179,8 @@ Before release, run these checks in a real TUI session and record command sequen
 9. Import a second doc into the same goal and confirm source docs, constraints, and criteria merge without replacing the objective.
 10. Repeat a non-interactive import with `--yes --start` and confirm it starts immediately.
 11. Trigger `/compact`; confirm `/goal status` still shows objective, criteria, source brief, and progress. Then send a normal prompt and verify the active goal system section is rebuilt for the selected branch.
-12. Run `/reload` or restart/resume the session. Confirm the active-goal widget and `/goal status` reconstruct from current branch custom entries.
-13. Use `/fork` or `/tree` to navigate between branches with different goal mutations. Confirm each branch shows its own goal state and stale context from the other branch is absent.
+12. Run `/reload`, then reopen the session with `/resume`. Confirm the active-goal widget and `/goal status` reconstruct from current branch custom entries.
+13. Use `/fork` and `/tree` to navigate between branches with different goal mutations. Confirm each branch shows its own goal state and stale context from the other branch is absent.
 14. Start Pi with continuation enabled:
 
     ```bash
@@ -206,7 +206,5 @@ Before release, run these checks in a real TUI session and record command sequen
 ## Definition of done
 
 The rollout is ready when automated checks pass, package contents are verified, docs links are reviewed, and live TUI lifecycle evidence is recorded.
-
-Release readiness is currently blocked until live TUI smoke evidence is recorded for `/reload`, `/resume`, `/tree`, `/fork`, `/compact`, and the visible active-goal widget.
 
 Future work remains Codex-exact compatibility: app-server RPC, SQLite persistence, exact token/time budgets, and exact Codex goal menu UI.
