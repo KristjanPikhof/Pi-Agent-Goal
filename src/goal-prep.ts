@@ -30,7 +30,7 @@ export async function preparePlainGoalDraft(
 		return {
 			proposal: fallback,
 			prompt,
-			warning: "No acceptance criteria were provided; created a criteria-free goal.",
+			warning: "No generator was provided. Add acceptance criteria before review.",
 		};
 	}
 
@@ -42,8 +42,7 @@ export async function preparePlainGoalDraft(
 		return {
 			proposal: fallback,
 			prompt,
-			warning:
-				"Could not generate acceptance criteria; created the goal with the original objective and no criteria.",
+			warning: "Could not generate a usable draft. Add acceptance criteria to the original objective.",
 		};
 	}
 }
@@ -59,7 +58,7 @@ function normalizeGeneratedProposal(value: GoalDraftProposal | string | undefine
 	const acceptanceCriteria = parsed.acceptanceCriteria
 		.map((item) => item.trim())
 		.filter((item) => item.length > 0);
-	if (!objective) return null;
+	if (!objective || !acceptanceCriteria.length) return null;
 	return { objective, acceptanceCriteria };
 }
 
